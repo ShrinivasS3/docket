@@ -211,6 +211,96 @@ def test_record_citing_a_private_note_stays_local(cli, world, calls, origin) -> 
     ],
 )
 def test_record_citing_a_shared_note_is_sent(cli, world, calls, origin) -> None:
+    (world.context / "thread-T0001.md").write_text("---\ndocket_id: T0001\n---\n")
     _chat(world, origin.replace("{vault}", str(world.personal)))
     _run(cli, world)
     assert "quoted line" in calls.cloud[0]
+
+
+def _linked(world, name: str, docket_id: str, fields: str, body: str = "") -> None:
+    """A record with no project, so only the chain can reach it."""
+    (world.context / f"{name}.md").write_text(
+        f'---\ncategories: "[[Threads]]"\ndocket_id: {docket_id}\n{fields}\n'
+        f"---\n{body}\n"
+    )
+
+
+def _chain(world, first: str, length: int, last: str) -> None:
+    """The chat cites `first`; `length` records follow; the last holds `last`."""
+    _chat(world, first)
+    for n in range(1, length):
+        _linked(world, f"r{n}", f"T000{n}", f"parent: T000{n + 1}")
+    _linked(world, f"r{length}", f"T000{length}", last)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        "origin: context:r1.md@blob:0123456789abcdef",
+        "supersedes: T0001",
+        "parent: T0001",
+        "source: ['[[r1]]']",
+    ],
+)
+def test_chain_to_a_private_note_stays_local(cli, world, calls, first) -> None:
+    _chain(world, first, 3, "origin: personal:diary.md")
+    _run(cli, world)
+    assert "quoted line" not in calls.cloud[0]
+
+
+def test_chain_to_a_shared_note_is_sent(cli, world, calls) -> None:
+    _chain(world, "parent: T0001", 3, "origin: personal:open.md")
+    _run(cli, world)
+    assert "quoted line" in calls.cloud[0]
+
+
+def test_chain_stops_after_three_steps(cli, world, calls) -> None:
+    _chain(world, "parent: T0001", 4, "origin: personal:diary.md")
+    _run(cli, world)
+    assert "quoted line" in calls.cloud[0]
+
+
+@pytest.mark.parametrize(
+    ("last", "sent"),
+    [("parent: C0001", True), ("parent: C0001\norigin: personal:diary.md", False)],
+)
+def test_a_loop_ends(cli, world, calls, last, sent) -> None:
+    _chain(world, "parent: T0001", 2, last)
+    _run(cli, world)
+    assert ("quoted line" in calls.cloud[0]) is sent
+
+
+def test_a_lost_context_ref_stays_local(cli, world, calls) -> None:
+    _chat(world, "origin: context:gone.md@blob:0123456789abcdef")
+    _run(cli, world)
+    assert "quoted line" not in calls.cloud[0]
+
+
+@pytest.mark.parametrize(
+    ("fields", "body", "sent"),
+    [
+        ("", "see [[diary]]", False),
+        ("", "see [[Diary#Monday|yesterday]]", False),
+        ('about: "[[diary]]"', "", False),
+        ("", "see ![[deep/hidden]]", False),
+        ("", "see [[open]]", True),
+        ("", "see [[nowhere]]", True),
+        ("", "see [[alpha]]", True),  # a context note wins over a personal one
+    ],
+)
+def test_wikilinks(cli, world, calls, fields, body, sent) -> None:
+    (world.personal / "deep").mkdir()
+    (world.personal / "deep" / "hidden.md").write_text("docket: false\n")
+    (world.personal / "alpha.md").write_text("mine\n")
+    _chat(world, fields)
+    chat = world.context / "chat-C0001-x.md"
+    chat.write_text(chat.read_text() + f"\n{body}\n")
+    _run(cli, world)
+    assert ("quoted line" in calls.cloud[0]) is sent
+
+
+def test_a_wikilink_down_the_chain_counts(cli, world, calls) -> None:
+    _chat(world, "parent: T0001")
+    _linked(world, "r1", "T0001", "", "see [[diary]]")
+    _run(cli, world)
+    assert "quoted line" not in calls.cloud[0]

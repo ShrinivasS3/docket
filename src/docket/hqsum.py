@@ -20,12 +20,13 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from contextlib import closing
+from functools import cached_property
 from pathlib import Path
 
 from docket import frontmatter as fm
 from docket import hq
 from docket.config import Config
-from docket.notes import Record
+from docket.notes import Record, iter_markdown, load_records
 
 CACHE_FILE = "hq-cache.sqlite"
 # Fixed, not $OLLAMA_HOST: a personal prompt must not be sent anywhere else.
@@ -45,6 +46,10 @@ ASK = (
 )
 
 
+CITING = ("origin", "source", "sources")
+LINEAGE = ("supersedes", "parent")
+CHAIN_STEPS = 3
+_LINK = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _SUFFIX = re.compile(r"@(blob:)?[0-9a-fA-F]{7,}$")  # a pinned commit or blob
 
 
@@ -134,17 +139,108 @@ def _cited_note(value: str, cfg: Config) -> Path | None:
     return path if _folded(path).is_relative_to(_folded(vault)) else None
 
 
-def quotes_private(record: Record, cfg: Config) -> bool:
-    """Whether a record's `origin`, `source` or `sources` cites a personal note
-    that does not say `share: cloud`. A cited note that is gone counts as not
-    shared. Such a record's text stays out of cloud prompts."""
-    for key in ("origin", "source", "sources"):
+def _name(text: str) -> str:
+    """A note name as a lookup key: no extension, case or Unicode form."""
+    return unicodedata.normalize("NFC", text).strip().casefold().removesuffix(".md")
+
+
+def _names(root: Path) -> dict[str, list[Path]]:
+    """Every markdown file of a vault under its file name and its path, the two
+    ways a wikilink can name it."""
+    found: dict[str, list[Path]] = {}
+    for path in iter_markdown(root) if root.is_dir() else []:
+        relative = path.relative_to(root).as_posix()
+        for key in {_name(path.name), _name(relative)}:
+            found.setdefault(key, []).append(path)
+    return found
+
+
+class Citations:
+    """Which context records may not be sent to a cloud model.
+
+    A record cites a personal note by a path in `origin`, `source` or `sources`,
+    or by a wikilink anywhere in it that names no context note. It is private if
+    it, or a record it descends from within CHAIN_STEPS, cites one that does not
+    say `share: cloud`.
+    """
+
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+
+    @cached_property
+    def _context(self) -> dict[str, list[Path]]:
+        return _names(self.cfg.context)
+
+    @cached_property
+    def _personal(self) -> dict[str, list[Path]]:
+        return _names(self.cfg.personal)
+
+    @cached_property
+    def _records(self) -> tuple[dict[Path, Record], dict[str, Record]]:
+        # excluded records too: the chain may run through one
+        records, _ = load_records(self.cfg.context)
+        return (
+            {r.path: r for r in records},
+            {r.docket_id.casefold(): r for r in records if r.docket_id},
+        )
+
+    def _cites(self, record: Record) -> bool:
+        cited = [
+            note
+            for value in _values(record, CITING)
+            if (note := _cited_note(value, self.cfg)) is not None
+        ]
+        for link in _LINK.findall(record.text):
+            key = _name(fm.link_name(f"[[{link}]]"))
+            if key not in self._context:
+                cited += self._personal.get(key, [])
+        return any(not _shared(note) for note in cited)
+
+    def _parents(self, record: Record) -> tuple[list[Record], bool]:
+        """(records it descends from, whether a `context:` ref leads nowhere)."""
+        by_path, by_id = self._records
+        found, lost = [], False
+        for value in _values(record, (*CITING, *LINEAGE)):
+            text = _SUFFIX.sub("", value.strip())
+            pinned = text.lower().startswith("context:")
+            if pinned:
+                text = text[len("context:") :]
+            text = fm.link_name(text)
+            parent = by_id.get(text.casefold())
+            paths = self._context.get(_name(text), [])
+            found += [parent] if parent else []
+            found += [by_path[path] for path in paths if path in by_path]
+            lost = lost or (pinned and not parent and not paths)
+        return found, lost
+
+    def private(self, record: Record) -> bool:
+        seen = {record.path}
+        level = [record]
+        for step in range(CHAIN_STEPS + 1):
+            below: list[Record] = []
+            for current in level:
+                if self._cites(current):
+                    return True
+                if step == CHAIN_STEPS:
+                    continue
+                parents, lost = self._parents(current)
+                if lost:
+                    return True  # what cannot be read cannot be cleared
+                for parent in parents:
+                    if parent.path not in seen:
+                        seen.add(parent.path)
+                        below.append(parent)
+            level = below
+        return False
+
+
+def _values(record: Record, keys: tuple[str, ...]) -> list[str]:
+    found = []
+    for key in keys:
         value = record.fields.get(key)
-        for item in value if isinstance(value, list) else [value]:
-            note = _cited_note(item, cfg) if isinstance(item, str) else None
-            if note is not None and not _shared(note):
-                return True
-    return False
+        items = value if isinstance(value, list) else [value]
+        found += [item for item in items if isinstance(item, str) and item.strip()]
+    return found
 
 
 def _record_lines(records: list) -> list[str]:
@@ -166,11 +262,11 @@ def _record_lines(records: list) -> list[str]:
     return lines
 
 
-def build_prompt(area: hq.Area, material: dict, cfg: Config) -> str | None:
+def build_prompt(area: hq.Area, material: dict, citations: Citations) -> str | None:
     """The prompt for one area, or None when there is nothing to say. It holds no
     date of today, so an unchanged area hashes the same tomorrow."""
     local = is_local(area)
-    vault = cfg.personal.expanduser().resolve()
+    vault = citations.cfg.personal.expanduser().resolve()
     lines = [
         f"Commit {c.date}: {c.subject}"
         for c in material["commits"]
@@ -178,7 +274,7 @@ def build_prompt(area: hq.Area, material: dict, cfg: Config) -> str | None:
     ][:MAX_COMMITS]
     records = material["records"]
     if not local:
-        records = [r for r in records if not quotes_private(r, cfg)]
+        records = [r for r in records if not citations.private(r)]
     lines += _record_lines(records)
     if local:
         lines += material["files"]  # plan step and ledger row, from repo files
@@ -243,6 +339,7 @@ def summarize(
     if not generate and not path.is_file():
         return ""
     by_name = {a.name: a for a in areas}
+    citations = Citations(cfg)
     backends = {side: _backend(cfg, side) for side in (True, False)}
     down: dict[bool, str] = {}
     made = cached = 0
@@ -251,7 +348,7 @@ def summarize(
             if entry["status"] not in ("hot", "warm"):
                 continue
             area = by_name[entry["name"]]
-            prompt = build_prompt(area, sources.material[area.name], cfg)
+            prompt = build_prompt(area, sources.material[area.name], citations)
             if prompt is None:
                 continue
             local = is_local(area)

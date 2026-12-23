@@ -107,14 +107,14 @@ that still match and calls nothing.
 | hub `personal`, or kind `hobby` | local Ollama at `localhost:11434` only | commits, records, ledger, plan step, note excerpts |
 | every other area | OpenRouter, key in `OPENROUTER_API_KEY` | context records, git logs outside the personal vault, and notes with `share: cloud` |
 
-A record whose `origin`, `source` or `sources` cites a personal note (a
-`personal:` prefix or a path in the personal vault) keeps its text out of cloud
-prompts unless that note says `share: cloud`. It still counts as an event. A
-quote pasted into a record with no such citation is not detected.
-
-With no key, no `lab_model`, or a backend that does not answer, the slot stays
-empty and the page is still written. A local model named `*cloud` is refused,
-because Ollama forwards those off the machine.
+A context record that cites a personal note without `share: cloud` keeps its text
+out of cloud prompts. It still counts as an event. A citation is a `personal:`
+prefix or a personal-vault path in `origin`, `source` or `sources`, or a
+`[[wikilink]]` anywhere in the record that names a personal note and no context
+note. The same applies to a record that descends from such a record, followed
+through `origin`, `source`, `sources`, `supersedes` and `parent` for up to 3
+steps. A `context:` reference to a missing file also keeps the text local. A
+quote pasted into a record with no citation is not detected.
 
 `contrib/com.docket.hq.plist` is a template for an hourly LaunchAgent. Fill in
 the `__DOCKET__` path and load it yourself. launchd does not inherit your shell
