@@ -16,6 +16,14 @@ ROOT_KEYS = ("projects", "context", "personal")
 class DocketError(Exception):
     """A user-facing failure. The CLI prints the message and exits 2."""
 
+    exit_code = 2
+
+
+class Refused(DocketError):
+    """The record's state does not allow the change; nothing was written. Exit 1."""
+
+    exit_code = 1
+
 
 @dataclass(frozen=True)
 class DashConfig:

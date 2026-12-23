@@ -106,11 +106,92 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--kind", choices=KIND_CHOICES)
     q.add_argument(
+        "--summary", help="2-3 sentences, written as the record's ## Summary"
+    )
+    q.add_argument(
+        "--update",
+        action="store_true",
+        help="allow replacing the gate or summary the branch's record already has",
+    )
+    q.add_argument(
         "--unattended",
         action="store_true",
         help="record attended: false — for scheduled and autonomous writers",
     )
     q.add_argument("--dry-run", action="store_true")
+
+    p = sub.add_parser("thread", help="working threads")
+    thread_sub = p.add_subparsers(dest="thread_command", required=True)
+    q = thread_sub.add_parser("new", help="start a thread note")
+    q.add_argument("--project", required=True, help="project anchor name")
+    q.add_argument("--title", required=True)
+    q.add_argument("--scope", choices=("all", "project", "isolated"), default="all")
+    q.add_argument(
+        "--unattended",
+        action="store_true",
+        help="record attended: false — for scheduled and autonomous writers",
+    )
+    q.add_argument("--dry-run", action="store_true")
+
+    p = sub.add_parser("chat", help="chat summaries")
+    chat_sub = p.add_subparsers(dest="chat_command", required=True)
+    q = chat_sub.add_parser("save", help="file a chat summary")
+    q.add_argument("--project", required=True, help="project anchor name")
+    q.add_argument(
+        "--file",
+        required=True,
+        help="markdown with ## Question, ## Notes used, ## Findings, "
+        "## Decisions, ## Open questions",
+    )
+    q.add_argument("--thread", metavar="ID", help="thread this chat belongs to")
+    q.add_argument("--harness", required=True)
+    q.add_argument("--model", required=True)
+    q.add_argument(
+        "--unattended",
+        action="store_true",
+        help="record attended: false — for scheduled and autonomous writers",
+    )
+    q.add_argument("--dry-run", action="store_true")
+
+    harnesses = ("local", "web", "cc")
+    unattended_help = "record attended: false — for scheduled and autonomous writers"
+
+    p = sub.add_parser("handoff", help="work passed between harnesses")
+    handoff_sub = p.add_subparsers(dest="handoff_command", required=True)
+    q = handoff_sub.add_parser("new", help="file an open handoff")
+    q.add_argument("--to", required=True, choices=harnesses)
+    q.add_argument("--from", dest="sender", required=True, choices=harnesses)
+    q.add_argument("--project", required=True, help="project anchor name")
+    q.add_argument("--title", required=True)
+    q.add_argument("--file", required=True, help="markdown body")
+    q.add_argument("--origin", help="a record id or file name, or any other ref")
+    q.add_argument("--harness", required=True)
+    q.add_argument("--model", required=True)
+    q.add_argument("--unattended", action="store_true", help=unattended_help)
+    q.add_argument("--dry-run", action="store_true")
+    q = handoff_sub.add_parser("take", help="claim an open handoff")
+    q.add_argument("id")
+    q.add_argument("--by", required=True, metavar="HARNESS/MODEL")
+    q = handoff_sub.add_parser("done", help="close a taken handoff")
+    q.add_argument("id")
+    q.add_argument("--result", required=True, help="commit, chat id or handoff id")
+
+    p = sub.add_parser("question", help="open questions")
+    question_sub = p.add_subparsers(dest="question_command", required=True)
+    q = question_sub.add_parser("new", help="file an open question")
+    q.add_argument("--project", required=True, help="project anchor name")
+    q.add_argument("--for", dest="audience", required=True, choices=("me", "claude"))
+    q.add_argument("--text", required=True)
+    q.add_argument("--unattended", action="store_true", help=unattended_help)
+    q.add_argument("--dry-run", action="store_true")
+    q = question_sub.add_parser("done", help="close an open question")
+    q.add_argument("id")
+    q.add_argument("--answer", required=True, help="a ref to the answer")
+
+    p = sub.add_parser("inbox", help="open handoffs and questions for one harness")
+    p.add_argument("--to", required=True, choices=harnesses)
+    p.add_argument("--project", metavar="ANCHOR")
+    p.add_argument("--json", action="store_true", help="print results as JSON")
 
     p = sub.add_parser("dash", help="regenerate the focus block in Dashboard.md")
     p.add_argument("--md", action="store_true", help="write into Dashboard.md")
@@ -247,6 +328,8 @@ def dispatch(args: argparse.Namespace) -> int:
                     inherits=args.inherits,
                     from_scratch=args.from_scratch,
                     kind=args.kind,
+                    summary=args.summary,
+                    update=args.update,
                     unattended=args.unattended,
                     dry_run=args.dry_run,
                 )
@@ -259,6 +342,82 @@ def dispatch(args: argparse.Namespace) -> int:
                 cfg, args.repo, unattended=args.unattended, dry_run=args.dry_run
             )
         )
+        return 0
+    if args.command == "thread":
+        from docket.commands.thread import run_thread_new
+
+        print(
+            run_thread_new(
+                cfg,
+                project=args.project,
+                title=args.title,
+                scope=args.scope,
+                unattended=args.unattended,
+                dry_run=args.dry_run,
+            )
+        )
+        return 0
+    if args.command == "chat":
+        from docket.commands.chat import run_chat_save
+
+        print(
+            run_chat_save(
+                cfg,
+                project=args.project,
+                file=args.file,
+                harness=args.harness,
+                model=args.model,
+                thread=args.thread,
+                unattended=args.unattended,
+                dry_run=args.dry_run,
+            )
+        )
+        return 0
+    if args.command == "handoff":
+        from docket.commands import handoff
+
+        if args.handoff_command == "take":
+            print(handoff.run_handoff_take(cfg, args.id, by=args.by))
+        elif args.handoff_command == "done":
+            print(handoff.run_handoff_done(cfg, args.id, result=args.result))
+        else:
+            print(
+                handoff.run_handoff_new(
+                    cfg,
+                    to=args.to,
+                    sender=args.sender,
+                    project=args.project,
+                    title=args.title,
+                    file=args.file,
+                    harness=args.harness,
+                    model=args.model,
+                    origin=args.origin,
+                    unattended=args.unattended,
+                    dry_run=args.dry_run,
+                )
+            )
+        return 0
+    if args.command == "question":
+        from docket.commands import question
+
+        if args.question_command == "done":
+            print(question.run_question_done(cfg, args.id, answer=args.answer))
+        else:
+            print(
+                question.run_question_new(
+                    cfg,
+                    project=args.project,
+                    audience=args.audience,
+                    text=args.text,
+                    unattended=args.unattended,
+                    dry_run=args.dry_run,
+                )
+            )
+        return 0
+    if args.command == "inbox":
+        from docket.commands.inbox import run_inbox
+
+        print(run_inbox(cfg, to=args.to, project=args.project, as_json=args.json))
         return 0
     if args.command == "dash":
         from docket.commands.dash import run_dash
@@ -323,7 +482,7 @@ def main(argv: list[str] | None = None) -> int:
         return dispatch(args)
     except DocketError as exc:
         print(f"docket: {exc}", file=sys.stderr)
-        return 2
+        return exc.exit_code
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -17,7 +17,7 @@ from docket import frontmatter as fm
 from docket import gitinfo
 from docket.commands.capture import BLOCK as SCRATCH
 from docket.commands.capture import BULLET
-from docket.config import Config, DocketError
+from docket.config import Config, DocketError, Refused
 from docket.fsio import read_text, write_text
 from docket.markers import Doc, begin_marker
 from docket.notes import (
@@ -437,6 +437,66 @@ def _quote_block(date_text: str, text: str) -> list[str]:
     return ["", f"{QUOTE_HEAD}{date_text}:", "", f"> {text}"]
 
 
+SUMMARY_HEAD = "## Summary"
+_SECTION_END = re.compile(r"^#{1,2} ")
+
+
+def _summary_span(lines: list[str]) -> tuple[int, int] | None:
+    """(heading line, end) of the `## Summary` section, or None."""
+    for start, line in enumerate(lines):
+        if line.rstrip() == SUMMARY_HEAD:
+            end = start + 1
+            while end < len(lines) and not _SECTION_END.match(lines[end]):
+                end += 1
+            return start, end
+    return None
+
+
+def _summary_of(body: str) -> str:
+    lines = body.split("\n")
+    span = _summary_span(lines)
+    return "" if span is None else "\n".join(lines[span[0] + 1 : span[1]]).strip()
+
+
+def _with_summary(body: str, summary: str) -> str:
+    """The body with its `## Summary` section holding `summary`, added at the end
+    when there is none."""
+    lines = body.rstrip("\n").split("\n")
+    span = _summary_span(lines)
+    if span is None:
+        return "\n".join([*lines, "", SUMMARY_HEAD, "", summary]) + "\n"
+    start, end = span
+    tail = ["", *lines[end:]] if end < len(lines) else []
+    return "\n".join([*lines[: start + 1], "", summary, *tail]) + "\n"
+
+
+def _refuse_overwrite(
+    record: Record | None,
+    *,
+    docket_id: str,
+    gate_text: str,
+    summary: str,
+    parent: str | None,
+    update: bool,
+) -> None:
+    """X0069: records are keyed by branch, so a second idea filed on one branch
+    lands on the first one's record. Refuse what would destroy or corrupt it."""
+    if parent and parent.strip().lower() == docket_id.lower():
+        raise Refused(f"--parent {parent} is this record itself; nothing written")
+    if record is None or update:
+        return
+    for flag, new, old in (
+        ("gate", gate_text, _field(record, "gate")),
+        ("summary", summary, _summary_of(record.body)),
+    ):
+        if new and old and " ".join(old.split()) != new:
+            raise Refused(
+                f"{docket_id} already has a {flag} for this branch:\n  {old}\n"
+                f"Pass --update to replace it, or file the new idea on another "
+                "branch. Nothing written."
+            )
+
+
 def _seed_branch(cfg: Config, repo: Path, branch: str | None) -> tuple[str, str]:
     """(branch, matched [branches] pattern). The branch name is the seed for the
     title, the slug and the namespace, so everything else follows from it."""
@@ -492,6 +552,8 @@ def new_idea(
     inherits: str | None = None,
     from_scratch: str | None = None,
     kind: str | None = None,
+    summary: str | None = None,
+    update: bool = False,
     unattended: bool = False,
     cwd: Path | None = None,
     dry_run: bool = False,
@@ -500,6 +562,9 @@ def new_idea(
     second run finds the record by branch and edits it rather than adding one.
     """
     gate_text = " ".join((gate or "").split())
+    summary_text = " ".join((summary or "").split())
+    if summary is not None and not summary_text:
+        raise DocketError("--summary cannot be empty")
     gate_date = _parse_decide_by(decide_by)
     inherit_ids = _parse_inherits(inherits)
     if kind is not None and kind not in KIND_CHOICES:
@@ -538,6 +603,18 @@ def new_idea(
         # Checked here, not at parse time, so a re-run can inherit the gate the
         # record already carries — but an import stub, whose gate is "", cannot.
         raise DocketError(NO_GATE)
+    if record is not None:
+        own_id = record.docket_id or ""
+    else:
+        own_id = f"{pid.lower()}-{next_number(records, f'{pid.lower()}-'):04d}"
+    _refuse_overwrite(
+        record,
+        docket_id=own_id,
+        gate_text=gate_text,
+        summary=summary_text,
+        parent=parent,
+        update=update,
+    )
     if record is None:
         plan = _create(
             cfg,
@@ -551,6 +628,7 @@ def new_idea(
             inherit_ids=inherit_ids,
             kind=kind,
             scratch=scratch,
+            summary=summary_text,
             unattended=unattended,
             records=records,
             now=now,
@@ -568,6 +646,7 @@ def new_idea(
             inherit_ids=inherit_ids,
             kind=kind,
             scratch=scratch,
+            summary=summary_text,
             unattended=unattended,
             dry_run=dry_run,
         )
@@ -603,6 +682,7 @@ def _create(
     inherit_ids: list[str],
     kind: str | None,
     scratch: Scratch | None,
+    summary: str,
     unattended: bool,
     records: list[Record],
     now: dt.date,
@@ -637,6 +717,8 @@ def _create(
     fields.update(cfg.identity.fields(unattended))
 
     body = [f"# {title}"]
+    if summary:
+        body.extend(["", SUMMARY_HEAD, "", summary])
     if scratch is not None:
         body.extend(_quote_block(scratch.date_text, scratch.text))
     path = cfg.context / f"idea-{docket_id}-{slug}.md"
@@ -657,6 +739,7 @@ def _update(
     inherit_ids: list[str],
     kind: str | None,
     scratch: Scratch | None,
+    summary: str,
     unattended: bool,
     dry_run: bool,
 ) -> NewPlan:
@@ -679,6 +762,8 @@ def _update(
         if key not in record.fields:  # the device that wrote it keeps the credit
             fm_text = fm.set_field(fm_text, key, value)
 
+    if summary and " ".join(_summary_of(record.body).split()) != summary:
+        record.body = _with_summary(record.body, summary)
     if scratch is not None and QUOTE_HEAD not in record.body:
         quote = "\n".join(_quote_block(scratch.date_text, scratch.text))
         record.body = record.body.rstrip("\n") + "\n" + quote + "\n"
