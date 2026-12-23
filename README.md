@@ -12,7 +12,7 @@ touches file content outside `<!-- docket:begin X -->` / `<!-- docket:end X -->`
 markers.
 
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
-`idea import`, `dash`, `list`, `check`, `identity`, `config check`.
+`idea import`, `dash`, `list`, `check`, `identity`, `config check`, `index`.
 
 ## docket init
 
@@ -62,8 +62,32 @@ nearest deadline naming the project. Fields degrade one by one when a file
 is missing, output is fitted to about 250 tokens, and nothing is written.
 It is meant for a Claude Code `SessionStart` hook: `docket brief $(basename $PWD)`.
 
-`docket recall "<words>"` searches the context vault and, read-only, the
-personal vault. Terms are stemmed (aggregation matches aggregate) and every
+`docket recall "<question>"` searches the context vault and, read-only, the
+personal vault. By default it is semantic: it ranks files by the exact cosine
+between the question and their best chunk, and prints the top `--k` (default 8)
+across both hubs with hub and score. It warns on stderr when the index is
+stale. When Ollama or the vectors are unavailable it ranks by BM25 over the
+index, and with no index at all it falls back to stem search. `[recall]
+lexical_weight` (0 to 1) mixes BM25 ranks into the semantic ranking.
+`--json` prints either mode as JSON.
+
+`--hub personal|context|both` picks the vaults. `--scope project --project
+<Anchor>` keeps that project's records, every project's gotchas and findings,
+and personal notes. `--scope isolated` keeps that project's records only.
+
+Two things keep a note out of the index and out of every `recall` search: a
+`docket: false` line in the note, or a pattern in a `.docketignore` at the top
+of either vault (globs, one per line; `dir/` matches a folder; no `!`). Run
+`docket index` afterwards to purge what was already indexed. `recall --full
+<id>`, `list` and `brief` are not filtered.
+
+`docket index` builds that index (`index.sqlite` beside the config file, the
+one write outside the three roots). It embeds only new or changed chunks with
+`[recall] embed_model` (default `embeddinggemma`, via a local Ollama). It skips
+empty anchors, README, hidden directories, `Templates/`, `Attachments/`, files
+over 300 KB and the private notes above.
+
+`--lexical` runs the stem search. Terms are stemmed (aggregation matches aggregate) and every
 note containing at least one term is a hit, ranked by how many terms it
 contains. Results are tiered: every context record first, then personal
 notes, each under its own header, because a record is a verdict and a note is

@@ -6,7 +6,9 @@ import datetime as dt
 import os
 import re
 import tomllib
+import unicodedata
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from docket import frontmatter as fm
@@ -83,6 +85,52 @@ def iter_markdown(vault: Path) -> list[Path]:
             if name.endswith(".md"):
                 found.append(Path(root) / name)
     return found
+
+
+IGNORE_FILE = ".docketignore"
+_OPTED_OUT = re.compile(
+    r"""^docket:[ \t]*["']?false["']?[ \t]*(#.*)?\r?$""", re.M | re.I
+)
+
+
+def opted_out(text: str) -> bool:
+    """A `docket: false` line: the note stays out of the index and out of recall."""
+    return bool(_OPTED_OUT.search(text))
+
+
+def ignore_patterns(root: Path) -> tuple[str, ...]:
+    """Patterns from `<root>/.docketignore`, one per line, `#` for comments."""
+    path = root / IGNORE_FILE
+    if not path.is_file():
+        return ()
+    lines = unicodedata.normalize("NFC", path.read_text(encoding="utf-8-sig"))
+    patterns = tuple(
+        line.strip()
+        for line in lines.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    )
+    for pattern in patterns:
+        if pattern.startswith("!"):
+            raise DocketError(f"{path}: negation is not supported: {pattern}")
+    return patterns
+
+
+def ignored(path: Path, root: Path, patterns: tuple[str, ...]) -> bool:
+    """Whether a .docketignore pattern covers `path`. A trailing `/` matches
+    folders only. A pattern with another `/` is relative to the root; one
+    without matches a name at any depth. `*` also crosses `/`."""
+    parts = unicodedata.normalize("NFC", path.relative_to(root).as_posix()).split("/")
+    for pattern in patterns:
+        body = pattern.removeprefix("**/").strip("/")
+        if "/" in body or pattern.startswith("/"):
+            names = ["/".join(parts[: i + 1]) for i in range(len(parts))]
+        else:
+            names = list(parts)
+        if pattern.endswith("/"):
+            names = names[:-1]
+        if any(fnmatchcase(name, body) for name in names):
+            return True
+    return False
 
 
 def anchor_index(vault: Path) -> set[str]:
