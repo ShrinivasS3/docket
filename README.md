@@ -18,13 +18,13 @@ Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
 
 ## docket hq
 
-    docket hq [--areas <path>] [--dry-run | --json]
+    docket hq [--areas <path>] [--summaries] [--dry-run | --json]
     docket hq --draft-areas
 
 Writes `HQ.html`, one self-contained read-only page showing every area you work
 on: its status, where you left off and where to begin. It reads git, both vaults
-and `areas.yaml`; it writes nothing in either vault, calls no model and loads
-nothing from the network.
+and `areas.yaml`; it writes nothing in either vault, and the page loads nothing
+from the network. It calls a model only with `--summaries`.
 
     [hq]
     areas    = "<personal>/areas.yaml"      # default
@@ -90,6 +90,31 @@ month for a monthly habit with no `weeks`. A week that overlaps an exam range
 pauses the habits of `hobby` areas. PI actions are the unchecked `- [ ]` items
 under the actions heading of personal notes with `kind: pi-meeting`; a due date
 is written `due 2027-01-20`, `[due:: 2027-01-20]` or `📅 2027-01-20`.
+
+### Summaries
+
+`--summaries` adds one line to each hot or warm area. Lines are cached in
+`hq-cache.sqlite` beside the config file, keyed by a hash of their inputs, so an
+unchanged area makes no model call. A plain `docket hq` shows the cached lines
+that still match and calls nothing.
+
+    [hq]
+    lab_model   = "<an OpenRouter model>"  # no default
+    local_model = "gemma4:12b-mlx"         # default
+
+| area | model | what the prompt may hold |
+|---|---|---|
+| hub `personal`, or kind `hobby` | local Ollama at `localhost:11434` only | commits, records, ledger, plan step, note excerpts |
+| every other area | OpenRouter, key in `OPENROUTER_API_KEY` | context records, git logs outside the personal vault, and notes with `share: cloud` |
+
+With no key, no `lab_model`, or a backend that does not answer, the slot stays
+empty and the page is still written. A local model named `*cloud` is refused,
+because Ollama forwards those off the machine.
+
+`contrib/com.docket.hq.plist` is a template for an hourly LaunchAgent. Fill in
+the `__DOCKET__` path and load it yourself. launchd does not inherit your shell
+environment, so without the key in the installed copy only the local summaries
+are made.
 
 ## docket run record
 

@@ -73,6 +73,8 @@ jepa = "joint-embedding predictive architecture"
 # areas    = "<PERSONAL>/areas.yaml"
 # schedule = "<PERSONAL>/schedule.yaml"
 # output   = "<PROJECTS>/../hub/HQ.html"
+# lab_model   = "<OPENROUTER-MODEL>"   # no default: unset means no lab summaries
+# local_model = "gemma4:12b-mlx"
 
 [identity]
 # Stamped onto every record docket writes, and onto the commit trailers its

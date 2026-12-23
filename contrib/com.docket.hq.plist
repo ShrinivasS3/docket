@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hourly `docket hq` with summaries. A template: nothing installs it.
+
+  1. Replace __DOCKET__ with the output of `which docket`.
+  2. Copy to ~/Library/LaunchAgents/com.docket.hq.plist.
+  3. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.docket.hq.plist
+
+  launchd does not inherit your shell environment. For lab summaries, add an
+  EnvironmentVariables dict with OPENROUTER_API_KEY to the installed copy only,
+  and never commit it. Without it, only local summaries are made.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.docket.hq</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__DOCKET__</string>
+        <string>hq</string>
+        <string>--summaries</string>
+    </array>
+    <key>StartInterval</key>
+    <integer>3600</integer>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardInPath</key>
+    <string>/dev/null</string>
+</dict>
+</plist>

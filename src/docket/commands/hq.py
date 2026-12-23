@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from docket import hq, hqpage, hqweek
+from docket import hq, hqpage, hqsum, hqweek
 from docket.config import Config, DocketError, Refused
 from docket.notes import today
 
@@ -68,6 +68,7 @@ def run_hq(
     areas: str | None = None,
     as_json: bool = False,
     draft: bool = False,
+    summaries: bool = False,
     dry_run: bool = False,
 ) -> str:
     if draft:
@@ -86,6 +87,9 @@ def run_hq(
     sources = hq.Sources(cfg, now)
     built = hq.build(sources, listed)
     dated = hqweek.build_dated(sources, listed, plan, now)
+    report_line = hqsum.summarize(
+        cfg, listed, built, sources, generate=summaries and not dry_run
+    )
     if as_json:
         report = {"generated": now.isoformat(), **dated, "areas": built}
         return json.dumps(report, indent=2)
@@ -95,4 +99,4 @@ def run_hq(
     else:
         changed = hqpage.write_page(target, hqpage.render(built, dated, now))
         head = f"{'wrote' if changed else 'unchanged'}  {target}"
-    return "\n".join([head, *_table(built)])
+    return "\n".join([head, *_table(built), *filter(None, [report_line])])

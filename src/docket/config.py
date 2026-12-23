@@ -48,12 +48,14 @@ class RecallConfig:
 
 @dataclass(frozen=True)
 class HqConfig:
-    """[hq]: the two files `docket hq` reads and the page it writes. None means
-    the default, which docket.hq derives from the roots."""
+    """[hq]: the two files `docket hq` reads, the page it writes and the models
+    that summarise. None means the default, which hq derives from the roots."""
 
     areas: Path | None = None
     schedule: Path | None = None
     output: Path | None = None
+    lab_model: str = ""
+    local_model: str = ""
 
 
 @dataclass(frozen=True)
@@ -199,6 +201,11 @@ def _hq_config(raw: dict) -> HqConfig:
         if not isinstance(value, str) or not value.strip():
             raise DocketError(f"config [hq] {key} must be a path")
         values[key] = Path(value).expanduser()
+    for key in ("lab_model", "local_model"):
+        value = raw.get(key, "")
+        if not isinstance(value, str):
+            raise DocketError(f"config [hq] {key} must be a model name")
+        values[key] = value.strip()
     return HqConfig(**values)
 
 

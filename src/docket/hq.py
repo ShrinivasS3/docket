@@ -232,6 +232,8 @@ class Sources:
         self.now = now
         # area name -> dates by kind of event, filled as areas are built
         self.evidence: dict[str, dict[str, set[dt.date]]] = {}
+        # area name -> what its summary may be written from
+        self.material: dict[str, dict] = {}
         self.records = load_visible(cfg.context)
         self._commits: dict[Path, list[Commit]] = {}
 
@@ -340,7 +342,7 @@ def _folder_events(
     return found, loose
 
 
-def _section(record: Record, heading: str) -> list[str]:
+def section(record: Record, heading: str) -> list[str]:
     for name, lines in sections(record.body):
         if name == heading:
             return [line.strip() for line in lines if line.strip()]
@@ -371,7 +373,7 @@ def _ledger_row(repo: Path) -> str | None:
     return None
 
 
-def _open_items(records: list[Record], category: str) -> list[Record]:
+def open_items(records: list[Record], category: str) -> list[Record]:
     statuses = ("Open", "Taken") if category == "Handoffs" else ("Open",)
     return sorted(
         (r for r in records if r.category == category and r.status in statuses),
@@ -392,10 +394,10 @@ def _begin(
     records: list[Record], repos: list[Path], chat: Record | None
 ) -> dict | None:
     """Where to begin: the first of these that exists."""
-    for record in _open_items(records, "Handoffs"):
+    for record in open_items(records, "Handoffs"):
         if record.status == "Open" and fm.get_field(record.fields, "to") == "local":
             return {"source": "handoff", "text": f"{record.docket_id} {record.title}"}
-    for record in _open_items(records, "Questions"):
+    for record in open_items(records, "Questions"):
         if fm.get_field(record.fields, "for") == "me":
             return {"source": "question", "text": f"{record.docket_id} {record.title}"}
     for repo in repos:
@@ -407,7 +409,7 @@ def _begin(
             if match:
                 return {"source": "plan", "text": match.group(1).strip()}
     if chat:
-        for line in _section(chat, "Open questions"):
+        for line in section(chat, "Open questions"):
             text = _bare(line)
             if not _NOTHING.match(text):
                 return {"source": "chat", "text": text}
@@ -462,8 +464,8 @@ def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
     idea = pick_idea(records, None)
     is_open = (
         any(_open_gate(r) for r in records)
-        or bool(_open_items(records, "Handoffs"))
-        or bool(_open_items(records, "Questions"))
+        or bool(open_items(records, "Handoffs"))
+        or bool(open_items(records, "Questions"))
     )
     # the ledger of the checkout worked on last
     ordered = sorted(
@@ -482,7 +484,7 @@ def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
             "subject": last_commit.subject,
         }
     if chat:
-        decisions = [_bare(line) for line in _section(chat, "Decisions")]
+        decisions = [_bare(line) for line in section(chat, "Decisions")]
         if decisions:
             left["decisions"] = {"id": chat.docket_id, "lines": decisions}
     if idea:
@@ -503,6 +505,17 @@ def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
             "path": str(note.path),
         }
 
+    begin = _begin(records, ordered, chat) or _gate(left)
+    files = [f"Last run: {row}"] if row else []
+    if begin and begin["source"] == "plan":
+        files.append(f"Next step: {begin['text']}")
+    sources.material[area.name] = {
+        "commits": sorted(unique.values(), key=lambda c: (-c.stamp, c.sha)),
+        "records": records,
+        "notes": notes,
+        "files": files,
+    }
+
     return {
         "name": area.name,
         "kind": area.kind,
@@ -513,7 +526,7 @@ def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
         "events_14d": sum(1 for d in dates if (now - d).days <= HOT_WINDOW),
         "summary": "",
         "left_off": left,
-        "begin": _begin(records, ordered, chat) or _gate(left),
+        "begin": begin,
         "warnings": warnings,
     }
 
