@@ -59,15 +59,15 @@ from docket import frontmatter as fm
 from docket import index
 from docket.config import Config, DocketError
 from docket.notes import (
+    EXCLUDED_LINE,
     Record,
     attended_flag,
     ignore_patterns,
-    ignored,
     iter_markdown,
     load_records,
     matches_attended,
-    opted_out,
 )
+from docket.notes import hidden as is_hidden
 from docket.stem import stem
 
 UNATTENDED = "UNATTENDED"  # caps, so it survives a dot-separated lowercase line
@@ -144,10 +144,6 @@ class Filter:
         if self.hub != "both":
             parts.append(f"{self.hub} hub only")
         return f" [{'; '.join(parts)}]" if parts else ""
-
-
-def _hidden(path: Path, root: Path, text: str, patterns: tuple[str, ...]) -> bool:
-    return ignored(path, root, patterns) or opted_out(text)
 
 
 @dataclass(frozen=True)
@@ -284,7 +280,7 @@ def _personal_hit(
     patterns: tuple[str, ...],
 ) -> Hit | None:
     text = path.read_text(encoding="utf-8", errors="replace")
-    if _hidden(path, root, text, patterns):
+    if is_hidden(path, root, text, patterns):
         return None
     present = _expand(_stems(path.stem + "\n" + text), aliases)
     score = sum(1 for t in terms if t in present)
@@ -320,7 +316,11 @@ def _full_record(cfg: Config, docket_id: str) -> str:
     for record in records:
         if (record.docket_id or "").lower() == wanted:
             rel = record.path.relative_to(cfg.context).as_posix()
-            return f"[context] {rel}\n{record.text.rstrip()}"
+            head = f"[context] {rel}"
+            patterns = ignore_patterns(cfg.context)
+            if is_hidden(record.path, cfg.context, record.text, patterns):
+                head += f"\n{EXCLUDED_LINE}"
+            return f"{head}\n{record.text.rstrip()}"
     raise DocketError(f"no context record with docket_id {docket_id}")
 
 
@@ -389,7 +389,7 @@ def _semantic_hit(
     if not found.path.is_file() or not found.path.is_relative_to(root):
         return None
     text = found.path.read_text(encoding="utf-8", errors="replace")
-    if _hidden(found.path, root, text, patterns[found.hub]):
+    if is_hidden(found.path, root, text, patterns[found.hub]):
         return None
     record = _context_record(found.path, text) if found.hub == "context" else None
     if found.hub == "context" and not where_in.admits(record):
@@ -498,7 +498,7 @@ def find_hits(
     for record in records if where.searches("context") else []:
         if not matches_attended(record, attended) or not where.admits(record):
             continue
-        if _hidden(record.path, cfg.context, record.text, hidden):
+        if is_hidden(record.path, cfg.context, record.text, hidden):
             continue
         hit = _record_hit(record, cfg.context, terms, aliases)
         if hit is not None:

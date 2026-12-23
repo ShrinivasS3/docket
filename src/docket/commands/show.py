@@ -12,7 +12,13 @@ from __future__ import annotations
 import re
 
 from docket.config import Config, DocketError
-from docket.notes import Record, load_records
+from docket.notes import (
+    EXCLUDED_LINE,
+    Record,
+    hidden,
+    ignore_patterns,
+    load_records,
+)
 
 FORWARD_KEYS = ("parent", "inherits", "source", "origin", "chats")
 HEAD_KEYS = ("categories", "type", "status", "docket_id", "title")
@@ -84,6 +90,9 @@ def run_idea_show(cfg: Config, docket_id: str) -> str:
     head.append(f"status: {subject.status or '-'}")
     lines = [" · ".join(p for p in head if p), _clip(subject.title)]
     lines.append(subject.path.name)
+    patterns = ignore_patterns(cfg.context)
+    if hidden(subject.path, cfg.context, subject.text, patterns):
+        lines.append(EXCLUDED_LINE)
     for key, value in subject.fields.items():
         if key not in HEAD_KEYS + FORWARD_KEYS and _values(value):
             lines.append(_clip(f"{key}: {', '.join(_values(value))}"))

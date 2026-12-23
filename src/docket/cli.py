@@ -24,8 +24,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("capture", help="append a dated bullet to the scratch block")
+    p = sub.add_parser(
+        "capture", help="file a thought as a record and a Dashboard scratch bullet"
+    )
     p.add_argument("text", nargs="+")
+    p.add_argument("--project", metavar="ANCHOR", help="project anchor name")
+    p.add_argument(
+        "--unattended",
+        action="store_true",
+        help="record attended: false — for scheduled and autonomous writers",
+    )
     p.add_argument("--dry-run", action="store_true")
 
     p = sub.add_parser("gotcha", help="record a gotcha note in the context vault")
@@ -223,6 +231,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project", metavar="ANCHOR")
     p.add_argument("--json", action="store_true", help="print results as JSON")
 
+    p = sub.add_parser("run", help="experiment runs")
+    run_sub = p.add_subparsers(dest="run_command", required=True)
+    q = run_sub.add_parser("record", help="append one metric row to the repo's ledger")
+    q.add_argument("--run-id", required=True)
+    q.add_argument("--idea", required=True, metavar="ID", help="an idea's docket_id")
+    q.add_argument("--metric", required=True)
+    q.add_argument("--value", required=True)
+    q.add_argument("--note")
+    q.add_argument("--project", help="repo name or path (default: the repo you are in)")
+    q.add_argument("--unattended", action="store_true", help=unattended_help)
+    q.add_argument("--dry-run", action="store_true")
+
     p = sub.add_parser("dash", help="regenerate the focus block in Dashboard.md")
     p.add_argument("--md", action="store_true", help="write into Dashboard.md")
     p.add_argument("--dry-run", action="store_true")
@@ -284,8 +304,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="record attended: false — for scheduled and autonomous writers",
     )
 
-    p = sub.add_parser("brief", help="~200-token digest of one project, from files")
-    p.add_argument("project", help="repo directory name under the projects root")
+    p = sub.add_parser(
+        "brief", help="~200-token digest of one project or of all, from files"
+    )
+    g = p.add_mutually_exclusive_group()
+    g.add_argument(
+        "project",
+        nargs="?",
+        help="repo name under the projects root, or a path such as . (default: "
+        "the repo you are in, else the hub brief)",
+    )
+    g.add_argument("--hub", action="store_true", help="digest across all projects")
     return parser
 
 
@@ -301,7 +330,33 @@ def dispatch(args: argparse.Namespace) -> int:
     if args.command == "capture":
         from docket.commands.capture import run_capture
 
-        print(run_capture(cfg, " ".join(args.text), dry_run=args.dry_run))
+        print(
+            run_capture(
+                cfg,
+                " ".join(args.text),
+                project=args.project,
+                unattended=args.unattended,
+                dry_run=args.dry_run,
+            )
+        )
+        return 0
+    if args.command == "run":
+        from docket.commands.run import run_run_record
+
+        report, warning = run_run_record(
+            cfg,
+            run_id=args.run_id,
+            idea=args.idea,
+            metric=args.metric,
+            value=args.value,
+            note=args.note,
+            project=args.project,
+            unattended=args.unattended,
+            dry_run=args.dry_run,
+        )
+        print(report)
+        if warning:
+            print(warning, file=sys.stderr)
         return 0
     if args.command == "gotcha":
         from docket.commands.gotcha import run_gotcha
@@ -499,9 +554,10 @@ def dispatch(args: argparse.Namespace) -> int:
         print(run_identity(cfg, unattended=args.unattended))
         return 0
     if args.command == "brief":
-        from docket.commands.brief import run_brief
+        from docket.commands.brief import current_repo, run_brief, run_hub_brief
 
-        print(run_brief(cfg, args.project))
+        name = None if args.hub else args.project or current_repo(cfg)
+        print(run_brief(cfg, name) if name else run_hub_brief(cfg))
         return 0
     if args.command == "init":
         from docket.commands.init import run_init

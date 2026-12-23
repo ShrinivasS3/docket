@@ -13,8 +13,29 @@ markers.
 
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
 `idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
-`config check`, `index`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
+`config check`, `index`, `run record`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
 `inbox`.
+
+## docket run record
+
+    docket run record --run-id <id> --idea <docket_id> --metric <name> --value <v>
+        [--note "<text>"] [--project <name>] [--unattended]
+
+Appends one metric row to the repo's ledger, the first of
+`experiments/RESULTS.tsv`, `docs/RESULTS.tsv` and `RESULTS.tsv` that exists. With
+none, it creates `experiments/RESULTS.tsv` with the columns `date`, `run_id`,
+`idea_id`, `metric`, `value`, `note`, `commit`, `device`, `attended`. An existing
+header is never changed: cells are placed by column name (`idea` counts as
+`idea_id`), and a field with no column is named in a warning. An unknown idea id
+is refused. It records evidence and never writes a verdict.
+
+## docket capture
+
+    docket capture "<text>" [--project <Anchor>]
+
+Files the thought as `capture-K<NNNN>-<slug>.md` in the context vault, and
+appends a dated bullet to the Dashboard scratch block. On a machine with no
+Dashboard it writes the record and warns.
 
 ## docket init
 
@@ -63,6 +84,18 @@ count, the active idea and its gate, the last three ledger rows from
 nearest deadline naming the project. Fields degrade one by one when a file
 is missing, output is fitted to about 250 tokens, and nothing is written.
 It is meant for a Claude Code `SessionStart` hook: `docket brief $(basename $PWD)`.
+It adds a `Waiting:` line when the project has open handoffs or questions.
+
+A project argument that is `.` or contains a path separator is a path against the
+current directory: it must lie under the projects root and maps to the repo that
+contains it. `init --check` follows the same rule. A nested repo named without a
+path from the root, such as `brief group/repo`, therefore resolves only from the
+projects root.
+
+`docket brief --hub` prints a digest across all projects within the same budget:
+open handoffs, open questions for you, overdue gates, and the newest three
+findings or gotchas of the last 7 days. Plain `docket brief` prints the brief of
+the repo you are in, and the hub brief outside any repo.
 
 `docket recall "<question>"` searches the context vault and, read-only, the
 personal vault. By default it is semantic: it ranks files by the exact cosine
@@ -86,7 +119,9 @@ Two things keep a note out of the index and out of every `recall` search: a
 `docket: false` line in the note, or a pattern in a `.docketignore` at the top
 of either vault (globs, one per line; `dir/` matches a folder; no `!`). Run
 `docket index` afterwards to purge what was already indexed. `recall --full
-<id>`, `list` and `brief` are not filtered.
+<id>` and `idea show <id>` still print an excluded record when asked for it
+by id, with a line saying it is excluded. `list` and `brief` (project and hub)
+leave it out.
 
 `docket index` builds that index (`index.sqlite` beside the config file, the
 one write outside the three roots). It embeds only new or changed chunks with

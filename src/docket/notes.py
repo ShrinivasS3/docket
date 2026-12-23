@@ -12,6 +12,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from docket import frontmatter as fm
+from docket import gitinfo
 from docket.config import Config, DocketError
 
 SKIP_DIRS = {".git", ".obsidian", ".githooks", ".trash", "node_modules"}
@@ -136,6 +137,17 @@ def ignored(path: Path, root: Path, patterns: tuple[str, ...]) -> bool:
     return False
 
 
+def hidden(path: Path, root: Path, text: str, patterns: tuple[str, ...]) -> bool:
+    """Whether a note is private: matched by .docketignore or `docket: false`."""
+    return ignored(path, root, patterns) or opted_out(text)
+
+
+EXCLUDED_LINE = (
+    "excluded (docket: false or .docketignore): left out of recall searches, "
+    "list and brief"
+)
+
+
 def anchor_index(vault: Path) -> set[str]:
     """Stems of every markdown file in the vault, Obsidian-style link targets."""
     return {path.stem for path in iter_markdown(vault)}
@@ -162,6 +174,13 @@ def load_records(vault: Path) -> tuple[list[Record], list[Problem]]:
             continue
         records.append(Record(path, fields, fm_text, body, text))
     return records, problems
+
+
+def load_visible(vault: Path) -> list[Record]:
+    """The records that listings and digests may show."""
+    records, _ = load_records(vault)
+    patterns = ignore_patterns(vault)
+    return [r for r in records if not hidden(r.path, vault, r.text, patterns)]
 
 
 def to_date(value: object) -> dt.date | None:
@@ -301,3 +320,35 @@ def resolve_repo(cfg: Config, name: str) -> Path:
     if not repo.is_dir():
         raise DocketError(f"repo not found under {cfg.projects}: {name}")
     return repo
+
+
+def is_path_arg(arg: str) -> bool:
+    """Whether a project argument is a path (against the current directory)
+    rather than a name under the projects root."""
+    return arg in (".", "..") or "/" in arg or os.sep in arg
+
+
+def enclosing_repo(cfg: Config, path: Path) -> Path | None:
+    """The nearest directory at or above `path`, below the projects root, that
+    is a git repo or carries a .docket.toml; None when there is none."""
+    root = cfg.projects.expanduser().resolve()
+    resolved = path.resolve()
+    for candidate in (resolved, *resolved.parents):
+        if candidate == root or not candidate.is_relative_to(root):
+            break
+        if gitinfo.has_git(candidate) or (candidate / ".docket.toml").is_file():
+            return candidate
+    return None
+
+
+def dir_in_projects(cfg: Config, arg: str) -> Path:
+    """A path argument as a directory strictly below the projects root."""
+    path = Path(arg).expanduser().resolve()
+    root = cfg.projects.expanduser().resolve()
+    if not path.is_dir():
+        raise DocketError(f"not a directory: {path}")
+    if path == root:
+        raise DocketError(f"{path} is the projects root itself, not a project")
+    if not path.is_relative_to(root):
+        raise DocketError(f"{path} is not under the projects root {root}")
+    return path

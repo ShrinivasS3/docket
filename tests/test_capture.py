@@ -80,3 +80,25 @@ def test_capture_refuses_dashboard_outside_roots(vault, tmp_path):
     with pytest.raises(DocketError, match="outside configured roots"):
         run_capture(cfg, "nope")
     assert (outside / "Dashboard.md").read_text() == DASHBOARD
+
+
+def test_capture_writes_a_record(vault, cli):
+    code, out, _ = cli("capture", "try a wider band", "--project", "testproj")
+    assert code == 0 and "created  capture-K0001-try-a-wider-band.md" in out
+    text = (vault.context / "capture-K0001-try-a-wider-band.md").read_text()
+    for line in ('categories: "[[Captures]]"', 'type: "[[TestProj]]"',
+                 'status: "[[Open]]"', "docket_id: K0001"):  # fmt: skip
+        assert line in text
+    assert (vault.context / "Captures.md").read_text() == ""
+    assert cli("check")[0] == 0
+
+
+def test_capture_without_a_dashboard_warns_and_succeeds(vault, cli):
+    vault.dashboard.unlink()
+    code, out, err = cli("capture", "from the lab machine")
+    assert code == 0 and "created  capture-K0001" in out
+    assert err.count("\n") == 1 and err.startswith("warning: dashboard not found")
+    assert not vault.dashboard.exists()
+    assert "type:" not in next(vault.context.glob("capture-*.md")).read_text()
+    assert "K0001" in cli("list", "--category", "Captures")[1]
+    assert "from the lab machine" in cli("recall", "--lexical", "machine")[1]

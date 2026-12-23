@@ -67,7 +67,7 @@ def test_brief_fully_populated(vault, repo, cli):
         "Standing claim: Grids emerge from prediction alone, not from supervision.",
         "Branch:         experiments/fresh-one · 2 commits since last push (2026-09-02)",  # noqa: E501
         "Active idea:    0003 — Grid emergence under prediction. Gate 2026-09-30.",
-        "Last 3 runs:    r3 0003 gridness 0.33; r4 0003 gridness 0.34; r5 0003 gridness 0.35",  # noqa: E501
+        "Last 3 runs:    r3 0003 gridness=0.33; r4 0003 gridness=0.34; r5 0003 gridness=0.35",  # noqa: E501
         "Falsified here: 0005 Longer horizon; 0004 Bigger predictor; 0002 Cross entropy on dog; +1 more",  # noqa: E501
         "Gotchas:        X0001 (this project); X0002 (readout)",
         "Deadline:       ICLR abstract in 14d (2026-09-17)",
@@ -168,3 +168,93 @@ def test_brief_shows_status_of_a_merged_branch_idea(vault, repo, cli):
     code, out, _ = cli("brief", "TestProj")
     assert code == 0
     assert "Active idea:    0007 — Merged one (Completed). Gate none set." in out
+
+
+def test_brief_path_argument_equals_name(vault, repo, cli, monkeypatch):
+    _populate(vault, repo, cli)
+    _, by_name, _ = cli("brief", "TestProj")
+    sub = repo.path / "experiments"
+    for cwd, arg in ((repo.path, "."), (sub, "."), (vault.projects, "./TestProj")):
+        monkeypatch.chdir(cwd)
+        assert cli("brief", arg)[:2] == (0, by_name)
+    monkeypatch.chdir(sub)
+    assert cli("brief")[:2] == (0, by_name)  # no argument inside a repo
+    assert cli("brief", "..")[:2] == (0, by_name)
+
+
+def test_brief_path_outside_a_project_is_an_error(vault, repo, cli, monkeypatch):
+    for cwd, message in (
+        (vault.root, "is not under the projects root"),
+        (vault.projects, "is the projects root itself"),
+    ):
+        monkeypatch.chdir(cwd)
+        code, out, err = cli("brief", ".")
+        assert (code, out) == (2, "") and message in err
+        code, out, err = cli("init", "--check", ".")
+        assert (code, out) == (2, "") and message in err
+    code, _, err = cli("brief", "./Nowhere")
+    assert code == 2 and "not a directory" in err
+
+
+def test_init_check_path_names_the_repo(vault, repo, cli, monkeypatch):
+    (repo.path / "sub").mkdir()
+    monkeypatch.chdir(repo.path / "sub")
+    _, out, _ = cli("init", "--check", ".")
+    assert out.startswith("TestProj — ")
+
+
+def _waiting_items(vault, cli):
+    body = vault.root / "body.md"
+    body.write_text("do it\n")
+    for n, to in enumerate(("cc", "web", "local"), 1):
+        cli("handoff", "new", "--to", to, "--from", "web", "--project", "TestProj",
+            "--title", f"Handoff {n}", "--file", str(body), "--harness", "web",
+            "--model", "m")  # fmt: skip
+    for audience, text in (("me", "Mine one"), ("claude", "Theirs"), ("me", "Mine two"),
+                           ("me", "Mine three")):  # fmt: skip
+        cli("question", "new", "--project", "TestProj", "--for", audience,
+            "--text", text)  # fmt: skip
+
+
+def test_hub_brief(vault, repo, cli, monkeypatch):
+    _populate(vault, repo, cli)
+    _waiting_items(vault, cli)
+    _gotcha(cli, "TestProj", "Fourth gotcha", "x")
+    monkeypatch.chdir(vault.root)  # outside the projects root
+    before = snapshot(*vault.roots)
+    code, out, _ = cli("brief", "--hub")
+    assert code == 0 and len(out) <= brief.BUDGET_CHARS
+    assert snapshot(*vault.roots) == before
+    assert cli("brief")[1] == out
+    monkeypatch.chdir(vault.projects)
+    assert cli("brief")[1] == out
+    handoffs = sum(
+        cli("inbox", "--to", to)[1].count("  from ") for to in ("cc", "web", "local")
+    )
+    mine = cli("inbox", "--to", "local")[1].count("  question  ")
+    assert (handoffs, mine) == (3, 3)
+    assert f"Open handoffs: {handoffs}\n  H0001 to cc · TestProj" in out
+    assert "  H0002 to web" in out and "H0003" not in out
+    assert f"Questions for me: {mine}\n" in out and "Theirs" not in out
+    assert "Overdue gates: none" in out  # the only gate is in the future
+    new = out.split("New in 7 days:\n")[1].splitlines()
+    assert len(new) == 3 and "Fourth gotcha" in new[0]
+
+
+def test_hub_brief_overdue_gates_and_old_records(vault, cli, monkeypatch):
+    for num, date in ((1, "2026-09-01"), (2, "2026-08-01"), (3, "2026-08-20")):
+        _idea(vault, num, f"Late {num}", gate="g", gate_date=date)
+    _gotcha(cli, "TestProj", "Old one", "x")
+    monkeypatch.setenv("DOCKET_TODAY", "2026-09-30")
+    _, out, _ = cli("brief", "--hub")
+    assert "Overdue gates: 3\n  testproj-0002 · 60d\n  testproj-0003 · 41d" in out
+    assert "New in 7 days: none" in out
+
+
+def test_brief_waiting_line(vault, repo, cli):
+    _waiting_items(vault, cli)
+    _, out, _ = cli("brief", "TestProj")
+    assert (
+        "Waiting:        3 handoffs (H0001 to cc; H0002 to web; H0003 to local); "
+        "4 questions (Q0001 for me; Q0002 for claude; Q0003 for me; +1 more)"
+    ) in out

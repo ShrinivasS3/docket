@@ -85,9 +85,9 @@ def origin_of(cfg: Config, path: Path, text: str) -> str:
 
 
 @contextmanager
-def _locked(path: Path) -> Iterator[None]:
-    """Hold an exclusive lock on a record. A writer replaces the file, so a lock
-    won on the old copy is dropped and taken again on the new one."""
+def locked(path: Path) -> Iterator[None]:
+    """Hold an exclusive lock on a file or directory. A writer replaces a file,
+    so a lock won on the old copy is dropped and taken again on the new one."""
     while True:
         fd = os.open(path, os.O_RDONLY)
         try:
@@ -112,7 +112,7 @@ def transition(
     nothing. Locked, so of two callers only one can make the same move."""
     records, _ = load_records(cfg.context)
     path = find_record(records, docket_id, category).path
-    with _locked(path):
+    with locked(path):
         records, _ = load_records(cfg.context)
         record = find_record(records, docket_id, category)
         if record.status != before:

@@ -1,4 +1,5 @@
-"""docket brief <project>: a ~200-token plain-text digest assembled from files.
+"""docket brief: a ~200-token plain-text digest assembled from files, of one
+project or (the hub brief) of everything waiting across projects.
 
 No model call, no network, no writes. Every field degrades on its own: a repo
 with no NORTH_STAR.md, no ledger and no ideas still emits a valid brief with
@@ -21,8 +22,20 @@ from docket import frontmatter as fm
 from docket import gitinfo
 from docket.blocking import registered_dirs
 from docket.commands.dash import deadline_status, load_deadlines
+from docket.commands.inbox import age_key
 from docket.config import Config, DocketError
-from docket.notes import Record, is_stub, load_records, project_id, to_date, today
+from docket.notes import (
+    Record,
+    dir_in_projects,
+    enclosing_repo,
+    is_path_arg,
+    is_stub,
+    load_visible,
+    overdue_gate,
+    project_id,
+    to_date,
+    today,
+)
 from docket.stem import stem
 
 BUDGET_CHARS = 1000  # ~250 tokens at four characters per token
@@ -30,6 +43,9 @@ NORTH_STAR = ("NORTH_STAR.md", "docs/NORTH_STAR.md")
 LEDGERS = ("experiments/RESULTS.tsv", "docs/RESULTS.tsv", "RESULTS.tsv")
 LEDGER_COLUMNS = ("run_id", "run", "idea_id", "idea", "metric", "value")
 LABEL_WIDTH = 16
+MIN_RUN_ID = 8
+RECENT_DAYS = 7
+RECENT_CATEGORIES = ("Findings", "Gotchas")
 _TOKEN = re.compile(r"[a-z0-9]+")
 _RULE = re.compile(r"^(-{3,}|\*{3,}|_{3,})$")  # horizontal rules are not prose
 
@@ -47,7 +63,11 @@ def _stems(text: str) -> set[str]:
 
 
 def resolve_project(cfg: Config, name: str) -> tuple[Path, str]:
-    """(repo path, project_id) for a directory name or a project_id."""
+    """(repo path, project_id) for a path, a directory name or a project_id."""
+    if is_path_arg(name):
+        path = dir_in_projects(cfg, name)
+        repo = enclosing_repo(cfg, path) or path
+        return repo, project_id(repo)
     repo = cfg.projects / name
     if repo.is_dir():
         return repo, project_id(repo)
@@ -154,6 +174,19 @@ def active_idea(records: list[Record], pid: str, branch: str | None, width: int)
     return f"{_short_id(pick, pid)} — {_clip(pick.title, width)}{state}. {gate}{tail}."
 
 
+def _run_row(header: list[str], cells: list[str], width: int) -> str:
+    """`run_id idea metric=value`. Metric and value are never clipped: the run id
+    gives up room first."""
+    by_name = dict(zip(header, (c.strip() for c in cells), strict=False))
+    run_id = by_name.get("run_id") or by_name.get("run") or ""
+    idea = by_name.get("idea_id") or by_name.get("idea") or ""
+    result = f"{by_name.get('metric', '')}={by_name.get('value', '')}"
+    fixed = " ".join(part for part in (idea, result) if part)
+    if run_id:
+        run_id = _clip(run_id, max(MIN_RUN_ID, width - len(fixed) - 1))
+    return " ".join(part for part in (run_id, fixed) if part)
+
+
 def runs_line(repo: Path, width: int) -> str:
     for rel in LEDGERS:
         path = repo / rel
@@ -167,11 +200,15 @@ def runs_line(repo: Path, width: int) -> str:
         if len(rows) < 2:
             return "ledger empty"
         header = [h.strip().lower() for h in rows[0].split("\t")]
+        if {"metric", "value"} <= set(header):
+            return "; ".join(
+                _run_row(header, row.split("\t"), width) for row in rows[1:][-3:]
+            )
         cols = [i for i, h in enumerate(header) if h in LEDGER_COLUMNS] or list(
             range(min(4, len(header)))
         )
         shown = []
-        for row in rows[-3:]:
+        for row in rows[1:][-3:]:
             cells = row.split("\t")
             shown.append(
                 _clip(" ".join(cells[i].strip() for i in cols if i < len(cells)), width)
@@ -253,11 +290,114 @@ def deadline_line(cfg: Config, names: set[str], now: dt.date) -> str:
     return f"{venue} in {days}d ({when})"
 
 
+def current_repo(cfg: Config) -> str | None:
+    """The project repo the current directory is inside, as a path argument."""
+    repo = enclosing_repo(cfg, Path.cwd())
+    return None if repo is None else str(repo)
+
+
+def _waiting(records: list[Record], category: str) -> list[Record]:
+    """Open records of one category, oldest first."""
+    found = [r for r in records if r.category == category and r.status == "Open"]
+    return sorted(found, key=age_key)
+
+
+def _listed(shown: list[str], total: int) -> str:
+    more = total - len(shown)
+    return "; ".join(shown) + (f"; +{more} more" if more > 0 else "")
+
+
+def waiting_line(mine: list[Record], limit: int) -> str | None:
+    """This project's open handoffs and questions; None when there are none."""
+    parts = []
+    for category, noun, key, verb in (
+        ("Handoffs", "handoff", "to", "to"),
+        ("Questions", "question", "for", "for"),
+    ):
+        found = _waiting(mine, category)
+        if found:
+            shown = [
+                f"{r.docket_id} {verb} {fm.get_field(r.fields, key)}"
+                for r in found[:limit]
+            ]
+            plural = noun if len(found) == 1 else f"{noun}s"
+            parts.append(f"{len(found)} {plural} ({_listed(shown, len(found))})")
+    return "; ".join(parts) or None
+
+
+def _section(label: str, total: int, items: list[str]) -> list[str]:
+    if not total:
+        return [f"{label}: none"]
+    return [f"{label}: {total}", *(f"  {item}" for item in items)]
+
+
+def _render_hub(records: list[Record], now: dt.date, title_w: int) -> str:
+    handoffs = _waiting(records, "Handoffs")
+    questions = [
+        r for r in _waiting(records, "Questions")
+        if fm.get_field(r.fields, "for") == "me"
+    ]  # fmt: skip
+    overdue = sorted(
+        ((days, r) for r in records if (days := overdue_gate(r, now)) is not None),
+        key=lambda item: (-item[0], item[1].docket_id or ""),
+    )
+    recent = sorted(
+        (
+            r
+            for r in records
+            if r.category in RECENT_CATEGORIES
+            and (made := to_date(r.fields.get("created"))) is not None
+            and 0 <= (now - made).days <= RECENT_DAYS
+        ),
+        key=age_key,
+        reverse=True,
+    )[:3]
+    lines = [f"# all projects — brief, {now.isoformat()}"]
+    lines += _section(
+        "Open handoffs",
+        len(handoffs),
+        [
+            f"{r.docket_id} to {fm.get_field(r.fields, 'to')} · {r.project} · "
+            f"{_clip(r.title, title_w)}"
+            for r in handoffs[:2]
+        ],
+    )
+    lines += _section(
+        "Questions for me",
+        len(questions),
+        [
+            f"{r.docket_id} · {r.project} · {_clip(r.title, title_w)}"
+            for r in questions[:2]
+        ],
+    )
+    lines += _section(
+        "Overdue gates",
+        len(overdue),
+        [f"{r.docket_id or r.path.stem} · {days}d" for days, r in overdue[:2]],
+    )
+    lines.append(f"New in {RECENT_DAYS} days:" + ("" if recent else " none"))
+    lines += [
+        f"  {r.docket_id} · {r.project} · {_clip(r.title, title_w)}" for r in recent
+    ]
+    return "\n".join(lines)
+
+
+def run_hub_brief(cfg: Config, budget: int = BUDGET_CHARS) -> str:
+    records = load_visible(cfg.context)
+    now = today()
+    text = ""
+    for _, title_w, _ in _FITS:
+        text = _render_hub(records, now, title_w)
+        if len(text) <= budget:
+            return text
+    return text[: budget - 1].rstrip() + "…"
+
+
 def _render(
     cfg: Config, repo: Path, pid: str, now: dt.date, fit: tuple[int, int, int]
 ) -> str:
     claim_w, title_w, limit = fit
-    all_records, _ = load_records(cfg.context)
+    all_records = load_visible(cfg.context)
     mine = [r for r in all_records if (r.project or "").lower() == pid.lower()]
     branch = None
     if gitinfo.has_git(repo):
@@ -273,6 +413,7 @@ def _render(
         ("Falsified here:", falsified_line(mine, pid, title_w, limit)),
         ("Gotchas:", gotcha_line(all_records, mine, pid, limit)),
         ("Deadline:", deadline_line(cfg, {pid.lower(), repo.name.lower()}, now)),
+        ("Waiting:", waiting_line(mine, limit)),
     ]
     lines = [f"# {pid} — brief, {now.isoformat()}"]
     lines.extend(
