@@ -112,6 +112,39 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--dry-run", action="store_true")
 
+    p = sub.add_parser("thread", help="working threads")
+    thread_sub = p.add_subparsers(dest="thread_command", required=True)
+    q = thread_sub.add_parser("new", help="start a thread note")
+    q.add_argument("--project", required=True, help="project anchor name")
+    q.add_argument("--title", required=True)
+    q.add_argument("--scope", choices=("all", "project", "isolated"), default="all")
+    q.add_argument(
+        "--unattended",
+        action="store_true",
+        help="record attended: false — for scheduled and autonomous writers",
+    )
+    q.add_argument("--dry-run", action="store_true")
+
+    p = sub.add_parser("chat", help="chat summaries")
+    chat_sub = p.add_subparsers(dest="chat_command", required=True)
+    q = chat_sub.add_parser("save", help="file a chat summary")
+    q.add_argument("--project", required=True, help="project anchor name")
+    q.add_argument(
+        "--file",
+        required=True,
+        help="markdown with ## Question, ## Notes used, ## Findings, "
+        "## Decisions, ## Open questions",
+    )
+    q.add_argument("--thread", metavar="ID", help="thread this chat belongs to")
+    q.add_argument("--harness", required=True)
+    q.add_argument("--model", required=True)
+    q.add_argument(
+        "--unattended",
+        action="store_true",
+        help="record attended: false — for scheduled and autonomous writers",
+    )
+    q.add_argument("--dry-run", action="store_true")
+
     p = sub.add_parser("dash", help="regenerate the focus block in Dashboard.md")
     p.add_argument("--md", action="store_true", help="write into Dashboard.md")
     p.add_argument("--dry-run", action="store_true")
@@ -257,6 +290,36 @@ def dispatch(args: argparse.Namespace) -> int:
         print(
             run_idea_import(
                 cfg, args.repo, unattended=args.unattended, dry_run=args.dry_run
+            )
+        )
+        return 0
+    if args.command == "thread":
+        from docket.commands.thread import run_thread_new
+
+        print(
+            run_thread_new(
+                cfg,
+                project=args.project,
+                title=args.title,
+                scope=args.scope,
+                unattended=args.unattended,
+                dry_run=args.dry_run,
+            )
+        )
+        return 0
+    if args.command == "chat":
+        from docket.commands.chat import run_chat_save
+
+        print(
+            run_chat_save(
+                cfg,
+                project=args.project,
+                file=args.file,
+                harness=args.harness,
+                model=args.model,
+                thread=args.thread,
+                unattended=args.unattended,
+                dry_run=args.dry_run,
             )
         )
         return 0

@@ -12,7 +12,8 @@ touches file content outside `<!-- docket:begin X -->` / `<!-- docket:end X -->`
 markers.
 
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
-`idea import`, `dash`, `list`, `check`, `identity`, `config check`, `index`.
+`idea import`, `dash`, `list`, `check`, `identity`, `config check`, `index`,
+`thread new`, `chat save`.
 
 ## docket init
 
@@ -115,6 +116,20 @@ branch Completed because its tip sits inside main, which is also what a branch
 that never received a commit looks like: the work may be sitting uncommitted
 in the tree. Only the checked-out branch's record can fire, since repo-wide
 dirt says nothing about a record whose branch is not checked out. Never a FAIL.
+
+## Threads and chats
+
+    docket thread new --project <Anchor> --title <t> [--scope all|project|isolated]
+    docket chat save --project <Anchor> --file <summary.md> [--thread <T-id>]
+                     --harness <h> --model <m>
+
+`thread new` writes `thread-T<NNNN>-<slug>.md`, whose body you then edit
+freely. `chat save` writes `chat-C<NNNN>-<slug>.md` from a file holding exactly
+`## Question`, `## Notes used`, `## Findings`, `## Decisions` and
+`## Open questions`, in that order. The first line under `## Question` becomes
+the title. With `--thread` it records `origin:` and adds the chat id to the
+thread's `chats:`. Both create any anchor they link to, and both reach `recall`
+after `docket index`.
 
 ## docket idea new
 
