@@ -32,6 +32,7 @@ target = "<DASHBOARD_TARGET>"  # mac: ~/Developer/MineHQ/Dashboard.md
 "phase[0-9A-Za-z]*"  = "idea"     # OscJEPA rung ladder
 "feature/*"          = "idea"     # AspectGraph
 "docs/*"            = "idea"
+"s1-sizing/*"       = "idea"
 # Fallback. Many branches are bare-named (mcgurk-ydonn,
 # eeg-compression-pipeline, synergy-pilot, discretization-head).
 # Without this they are silently skipped and the log looks
