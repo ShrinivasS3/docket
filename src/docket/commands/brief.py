@@ -30,7 +30,7 @@ from docket.notes import (
     enclosing_repo,
     is_path_arg,
     is_stub,
-    load_records,
+    load_visible,
     overdue_gate,
     project_id,
     to_date,
@@ -383,7 +383,7 @@ def _render_hub(records: list[Record], now: dt.date, title_w: int) -> str:
 
 
 def run_hub_brief(cfg: Config, budget: int = BUDGET_CHARS) -> str:
-    records, _ = load_records(cfg.context)
+    records = load_visible(cfg.context)
     now = today()
     text = ""
     for _, title_w, _ in _FITS:
@@ -397,7 +397,7 @@ def _render(
     cfg: Config, repo: Path, pid: str, now: dt.date, fit: tuple[int, int, int]
 ) -> str:
     claim_w, title_w, limit = fit
-    all_records, _ = load_records(cfg.context)
+    all_records = load_visible(cfg.context)
     mine = [r for r in all_records if (r.project or "").lower() == pid.lower()]
     branch = None
     if gitinfo.has_git(repo):

@@ -137,6 +137,17 @@ def ignored(path: Path, root: Path, patterns: tuple[str, ...]) -> bool:
     return False
 
 
+def hidden(path: Path, root: Path, text: str, patterns: tuple[str, ...]) -> bool:
+    """Whether a note is private: matched by .docketignore or `docket: false`."""
+    return ignored(path, root, patterns) or opted_out(text)
+
+
+EXCLUDED_LINE = (
+    "excluded (docket: false or .docketignore): left out of recall searches, "
+    "list and brief"
+)
+
+
 def anchor_index(vault: Path) -> set[str]:
     """Stems of every markdown file in the vault, Obsidian-style link targets."""
     return {path.stem for path in iter_markdown(vault)}
@@ -163,6 +174,13 @@ def load_records(vault: Path) -> tuple[list[Record], list[Problem]]:
             continue
         records.append(Record(path, fields, fm_text, body, text))
     return records, problems
+
+
+def load_visible(vault: Path) -> list[Record]:
+    """The records that listings and digests may show."""
+    records, _ = load_records(vault)
+    patterns = ignore_patterns(vault)
+    return [r for r in records if not hidden(r.path, vault, r.text, patterns)]
 
 
 def to_date(value: object) -> dt.date | None:

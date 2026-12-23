@@ -132,3 +132,35 @@ def test_ignore_patterns_and_opt_out_spellings(tmp_path):
     assert hit("a/pay-2026.md", "pay-*")
     assert opted_out("docket: 'false'\r\n") and opted_out("docket: FALSE # no")
     assert not opted_out("the `docket: false` flag") and not opted_out("docket: true")
+
+
+@pytest.mark.parametrize("how", ["field", "ignore file"])
+def test_excluded_records_stay_out_of_list_and_brief(vault, cli, how):
+    repo = vault.projects / "TestProj"
+    repo.mkdir()
+    (repo / ".docket.toml").write_text('project_id = "TestProj"\n')
+    flag = "docket: false\n" if how == "field" else ""
+    if how == "ignore file":
+        (vault.context / ".docketignore").write_text("hush-*.md\n")
+    common = 'created: 2026-09-01\nstatus: "[[In Progress]]"\n' + flag
+    _record(vault, "hush-gotcha", "Gotchas", "TestProj", extra=common)
+    _record(vault, "hush-idea", "Ideas", "TestProj",
+            extra=common + "gate_date: 2026-08-01\nverdict: pending\n")  # fmt: skip
+    _record(vault, "hush-handoff", "Handoffs", "TestProj",
+            extra=f'status: "[[Open]]"\nto: cc\n{flag}')  # fmt: skip
+
+    for argv in (("list",), ("brief", "TestProj"), ("brief", "--hub")):
+        code, out, err = cli(*argv)
+        assert code == 0, err
+        assert "hush" not in out, argv
+    for record in ("hush-gotcha", "hush-idea"):
+        for argv in (("recall", "--full", record), ("idea", "show", record)):
+            code, out, err = cli(*argv)
+            assert code == 0, err
+            assert f"cat {record}" in out and "excluded (docket: false" in out
+
+
+def test_by_id_commands_say_nothing_for_a_visible_record(vault, cli):
+    _record(vault, "plain", "Ideas", "TestProj")
+    for argv in (("recall", "--full", "plain"), ("idea", "show", "plain")):
+        assert "excluded" not in cli(*argv)[1]

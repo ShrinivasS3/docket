@@ -119,7 +119,9 @@ Two things keep a note out of the index and out of every `recall` search: a
 `docket: false` line in the note, or a pattern in a `.docketignore` at the top
 of either vault (globs, one per line; `dir/` matches a folder; no `!`). Run
 `docket index` afterwards to purge what was already indexed. `recall --full
-<id>`, `list` and `brief` are not filtered.
+<id>` and `idea show <id>` still print an excluded record when asked for it
+by id, with a line saying it is excluded. `list` and `brief` (project and hub)
+leave it out.
 
 `docket index` builds that index (`index.sqlite` beside the config file, the
 one write outside the three roots). It embeds only new or changed chunks with

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from docket import frontmatter as fm
 from docket.config import Config
-from docket.notes import is_stub, load_records, matches_attended
+from docket.notes import is_stub, load_visible, matches_attended
 
 COLUMNS = ("docket_id", "category", "project", "status", "title")
 
@@ -22,7 +22,7 @@ def run_list(
     stubs: bool = False,
     attended: bool | None = None,
 ) -> str:
-    records, _ = load_records(cfg.context)
+    records = load_visible(cfg.context)
     rows = []
     for record in records:
         if record.docket_id is None:
