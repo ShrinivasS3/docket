@@ -150,6 +150,10 @@ you act, and if it exits 1, someone else has it. A refused move changes nothing.
 `inbox` lists the open handoffs addressed to one harness, oldest first, then open
 questions: those for Claude under `--to web`, those for you under `--to local`.
 
+Known limits: the `take` lock holds on one machine only, so two machines can
+both claim a handoff before their vaults sync. A blob `origin` leads to no commit
+if the file is edited before the vault is committed.
+
 ## docket idea new
 
     docket idea new [--branch <b>] [--gate <text>] [--decide-by <date>]
