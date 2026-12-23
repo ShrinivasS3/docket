@@ -14,12 +14,12 @@
 
 [roots]
 projects = "<PROJECTS_ROOT>"   # mac: ~/Developer/projects
-context  = "<CONTEXT_ROOT>"    # mac: ~/Developer/context
-personal = "<PERSONAL_ROOT>"   # mac: ~/OneDrive/Documents/MineHQ
+context  = "<CONTEXT_ROOT>"    # mac: ~/Developer/LabHQ
+personal = "<PERSONAL_ROOT>"   # mac: ~/Developer/MineHQ
 
 [dashboard]
 # Omit the whole table to default to <personal>/Dashboard.md.
-target = "<DASHBOARD_TARGET>"  # mac: ~/OneDrive/Documents/MineHQ/Dashboard.md
+target = "<DASHBOARD_TARGET>"  # mac: ~/Developer/MineHQ/Dashboard.md
 
 [branches]
 # Namespaced patterns carry meaning — keep them first, most specific wins.
