@@ -12,7 +12,7 @@ touches file content outside `<!-- docket:begin X -->` / `<!-- docket:end X -->`
 markers.
 
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
-`idea import`, `idea verdict`, `dash`, `list`, `check`, `identity`,
+`idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
 `config check`, `index`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
 `inbox`.
 
@@ -133,6 +133,15 @@ and appends a `**Verdict note.**` line for `--note`. Any verdict but `pending`
 takes the record out of the unjudged and overdue-gate counts. Only a person sets
 a verdict: the command refuses `--unattended` and a machine configured as
 unattended. Records written by hand keep whatever verdict text they have.
+
+## Links
+
+    docket idea show <id>
+
+It prints one record of any kind: its frontmatter, the records its `parent`,
+`inherits`, `source`, `origin` and `chats` fields point to, and its backlinks,
+grouped by kind. A backlink is any record with a field that names the id or the
+file. Links written only in a body are not counted. It writes nothing.
 
 ## Threads and chats
 

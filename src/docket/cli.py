@@ -124,6 +124,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--dry-run", action="store_true")
 
+    q = idea_sub.add_parser("show", help="one record with its links and backlinks")
+    q.add_argument("id", help="any record id, not only an idea's")
+
     q = idea_sub.add_parser("verdict", help="record your verdict on an idea")
     q.add_argument("id")
     q.add_argument(
@@ -363,6 +366,11 @@ def dispatch(args: argparse.Namespace) -> int:
                     dry_run=args.dry_run,
                 )
             )
+            return 0
+        if args.idea_command == "show":
+            from docket.commands.show import run_idea_show
+
+            print(run_idea_show(cfg, args.id))
             return 0
         if args.idea_command == "verdict":
             from docket.commands.verdict import run_idea_verdict
