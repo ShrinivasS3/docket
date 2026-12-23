@@ -3,8 +3,10 @@ personal vault.
 
 The default is semantic: files are ranked by the exact cosine between the query
 embedding and their best chunk in the index `docket index` builds (see
-docket.index). The top `--k` files across both hubs print, each tagged with its
-hub and score. With `[recall] lexical_weight` above 0, BM25 ranks are mixed in.
+docket.index). Each hub is ranked on its own and prints as its own list: context
+records (`--k-context`), then personal notes (`--k-personal`), so long notes on a
+topic cannot crowd out a short record on it. With `[recall] lexical_weight` above
+0, BM25 ranks are mixed in.
 When Ollama or the vectors cannot be used, recall says why on stderr and ranks
 by BM25 over the index. With no index at all it falls back to the stem search
 that `--lexical` asks for directly.
@@ -29,7 +31,10 @@ notes are capped at PERSONAL_CAP by default. Within a tier, up to
 FULL_FORMAT_MAX_HITS shown hits print in full; more print one compact line
 each. CAP bounds rendered lines as a backstop, never hits. Whenever a tier
 is cut, a count line says how many were shown, so the result is never
-silent. `--all` lifts both caps, and `--k` for semantic results.
+silent. `--all` lifts both caps, and the per-hub limits of semantic results.
+
+With no `--hub`, the hubs come from $DOCKET_RECALL_HUB, so each harness can set
+its own default. `--unattended` searches context only whatever it says.
 
 Every search path drops notes covered by a hub's .docketignore or marked
 `docket: false`. `--hub` picks the hubs. `--scope project` keeps the named
@@ -43,10 +48,11 @@ opened read-only. tests/test_recall.py asserts both. It never reads stdin.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from docket import frontmatter as fm
@@ -71,7 +77,9 @@ FULL_FORMAT_MAX_HITS = 5
 LINE_WIDTH = 120
 COMPACT_WIDTH = 72
 CONTEXT_LINES = 1  # lines shown either side of a personal-root match
-TOP_K = 8  # files a semantic recall shows
+K_CONTEXT = 5  # files a semantic recall shows per hub
+K_PERSONAL = 3
+HUB_ENV = "DOCKET_RECALL_HUB"
 STOP_WORDS = frozenset(
     [
         "a",
@@ -420,7 +428,7 @@ def _semantic(
     cfg: Config,
     query: str,
     *,
-    k: int | None,
+    limits: dict[str, int | None],
     attended: bool | None,
     where: Filter,
     as_json: bool,
@@ -437,29 +445,43 @@ def _semantic(
         for hub, root in cfg.roots.items()
         if hub in index.HUBS
     }
-    hits: list[tuple[dict, list[str]]] = []
+    ranked: dict[str, list[tuple[dict, list[str]]]] = {hub: [] for hub in index.HUBS}
     for found in result.hits:
-        if k is not None and len(hits) == k:
-            break
+        if len(ranked[found.hub]) == limits[found.hub]:
+            continue
         hit = _semantic_hit(cfg, found, terms, attended, where, patterns)
         if hit is not None:
-            hits.append(hit)
+            ranked[found.hub].append(hit)
+    context, personal = ranked["context"], ranked["personal"]
     if as_json:
-        return _json(query, result.mode, [data for data, _ in hits])
+        return _json(
+            query,
+            result.mode,
+            [data for data, _ in context],
+            [data for data, _ in personal],
+        )
     scope = where.tag() + _scope_tag(attended)
-    if not hits:
+    if not context and not personal:
         return f'no hits for "{query}"{scope}'
-    lines = [f'top {len(hits)} file(s) for "{query}" ({result.mode}){scope}']
-    for _, block in hits:
-        lines.extend(block)
-    marked = sum(1 for data, _ in hits if data.get("unattended"))
+    lines = [
+        f"top {len(context)} context record(s), {len(personal)} personal note(s) "
+        f'for "{query}" ({result.mode}){scope}'
+    ]
+    for hub, noun in (("context", "context records"), ("personal", "personal notes")):
+        if not ranked[hub]:
+            continue
+        lines.append(f"## {noun} ({len(ranked[hub])})")
+        for _, block in ranked[hub]:
+            lines.extend(block)
+    marked = sum(1 for data, _ in context if data.get("unattended"))
     if marked:
         lines.append(_unattended_note(marked))
     return "\n".join(lines)
 
 
-def _json(query: str, mode: str, hits: list[dict]) -> str:
-    return json.dumps({"query": query, "mode": mode, "hits": hits}, indent=2)
+def _json(query: str, mode: str, context: list[dict], personal: list[dict]) -> str:
+    payload = {"query": query, "mode": mode, "context": context, "personal": personal}
+    return json.dumps(payload, indent=2)
 
 
 def find_hits(
@@ -514,7 +536,12 @@ def _lexical(
     terms = query_terms(query)
     hits = find_hits(cfg, terms, attended, where)
     if as_json:
-        return _json(query, "lexical", [hit.data for hit in hits])
+        return _json(
+            query,
+            "lexical",
+            [hit.data for hit in hits if hit.root == "context"],
+            [hit.data for hit in hits if hit.root == "personal"],
+        )
     scope = where.tag() + _scope_tag(attended)
     if not hits:
         return f'no hits for "{query}"{scope}'
@@ -554,6 +581,16 @@ def _lexical(
     return "\n".join(lines)
 
 
+def _default_hub(attended: bool | None) -> str:
+    """The hubs to search when --hub is not given."""
+    if attended is False:
+        return "context"
+    value = os.environ.get(HUB_ENV, "").strip() or "both"
+    if value not in HUB_CHOICES:
+        raise DocketError(f"{HUB_ENV} must be one of: {', '.join(HUB_CHOICES)}")
+    return value
+
+
 def _warn(message: str) -> None:
     print(f"docket: {message}", file=sys.stderr)
 
@@ -567,13 +604,15 @@ def run_recall(
     attended: bool | None = None,
     cap: int = CAP,
     lexical: bool = False,
-    k: int = TOP_K,
+    k: int | None = None,
+    k_context: int | None = None,
+    k_personal: int | None = None,
     as_json: bool = False,
-    hub: str = "both",
+    hub: str | None = None,
     scope: str = "all",
     project: str | None = None,
 ) -> str:
-    where = Filter(hub, scope, (project or "").strip())
+    where = Filter(hub or "both", scope, (project or "").strip())
     if full:
         if where != Filter():
             raise DocketError("--hub, --scope and --project do not apply to --full")
@@ -582,15 +621,24 @@ def run_recall(
         return _full_record(cfg, full)
     if not query or not query.strip():
         raise DocketError("recall needs a query, or --full <id>")
-    if k < 1:
-        raise DocketError("--k must be at least 1")
+    limits: dict[str, int | None] = {}
+    for name, own, default in (
+        ("context", k_context, K_CONTEXT),
+        ("personal", k_personal, K_PERSONAL),
+    ):
+        flag, value = (f"--k-{name}", own) if own is not None else ("--k", k)
+        if value is not None and value < 1:
+            raise DocketError(f"{flag} must be at least 1")
+        limits[name] = None if show_all else default if value is None else value
+    # Resolved after --full, which takes no hub and must work with the env var set.
+    where = replace(where, hub=hub or _default_hub(attended))
     _check_filter(cfg, where)
     if not lexical:
         try:
             return _semantic(
                 cfg,
                 query,
-                k=None if show_all else k,
+                limits=limits,
                 attended=attended,
                 where=where,
                 as_json=as_json,

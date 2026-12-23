@@ -66,14 +66,19 @@ It is meant for a Claude Code `SessionStart` hook: `docket brief $(basename $PWD
 
 `docket recall "<question>"` searches the context vault and, read-only, the
 personal vault. By default it is semantic: it ranks files by the exact cosine
-between the question and their best chunk, and prints the top `--k` (default 8)
-across both hubs with hub and score. It warns on stderr when the index is
+between the question and their best chunk. It prints two lists with scores:
+context records (`--k-context`, default 5), then personal notes (`--k-personal`,
+default 3). Each hub is ranked on its own, so long notes cannot crowd out a
+record on the same topic. `--k` sets both limits. It warns on stderr when the index is
 stale. When Ollama or the vectors are unavailable it ranks by BM25 over the
 index, and with no index at all it falls back to stem search. `[recall]
 lexical_weight` (0 to 1) mixes BM25 ranks into the semantic ranking.
-`--json` prints either mode as JSON.
+`--json` prints either mode as JSON, with a `context` and a `personal` list.
 
-`--hub personal|context|both` picks the vaults. `--scope project --project
+`--hub personal|context|both` picks the vaults. Without it, the
+`DOCKET_RECALL_HUB` environment variable sets the default, so each agent harness
+can choose its own; `--unattended` searches context only whatever it says.
+`--scope project --project
 <Anchor>` keeps that project's records, every project's gotchas and findings,
 and personal notes. `--scope isolated` keeps that project's records only.
 

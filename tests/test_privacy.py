@@ -43,7 +43,8 @@ PRIVATE = ("day.md", "Flagged.md", "secret.md")
 def _paths(cli, *argv):
     code, out, err = cli("recall", "cat", "--json", "--all", *argv)
     assert code == 0, err
-    return sorted(hit["path"] for hit in json.loads(out)["hits"])
+    data = json.loads(out)
+    return sorted(hit["path"] for hit in data["context"] + data["personal"])
 
 
 def _rows(vault):

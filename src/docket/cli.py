@@ -51,11 +51,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--lexical", action="store_true", help="stem search instead of semantic"
     )
-    p.add_argument(
-        "--k", type=int, default=8, help="files a semantic recall shows (default 8)"
-    )
+    p.add_argument("--k", type=int, help="files per hub in a semantic recall")
+    p.add_argument("--k-context", type=int, help="context records shown (default 5)")
+    p.add_argument("--k-personal", type=int, help="personal notes shown (default 3)")
     p.add_argument("--json", action="store_true", help="print results as JSON")
-    p.add_argument("--hub", choices=("personal", "context", "both"), default="both")
+    p.add_argument(
+        "--hub",
+        choices=("personal", "context", "both"),
+        help="default: $DOCKET_RECALL_HUB, else both; --unattended: context",
+    )
     p.add_argument(
         "--scope",
         choices=("all", "project", "isolated"),
@@ -302,6 +306,8 @@ def dispatch(args: argparse.Namespace) -> int:
                 attended=_attended(args),
                 lexical=args.lexical,
                 k=args.k,
+                k_context=args.k_context,
+                k_personal=args.k_personal,
                 as_json=args.json,
                 hub=args.hub,
                 scope=args.scope,

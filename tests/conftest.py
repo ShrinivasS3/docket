@@ -87,6 +87,7 @@ def vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     )
     monkeypatch.setenv("DOCKET_CONFIG", str(config))
     monkeypatch.setenv("DOCKET_TODAY", TODAY.isoformat())
+    monkeypatch.delenv("DOCKET_RECALL_HUB", raising=False)
     return SimpleNamespace(
         root=tmp_path,
         projects=projects,
