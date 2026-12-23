@@ -79,15 +79,17 @@ def test_semantic_recall_ranks_tags_and_hides_bodies(vault, cli, ollama):
     code, out, err = cli("recall", "cat", "--k", "2")
     assert code == 0 and err == ""
     lines = out.splitlines()
-    assert lines[0] == 'top 2 file(s) for "cat" (semantic)'
-    assert lines[1].startswith("[context] 1.000 · testproj-0001 · Ideas")
-    assert "UNATTENDED" in lines[1] and "marked UNATTENDED" in out
+    assert (
+        lines[0] == 'top 1 context record(s), 2 personal note(s) for "cat" (semantic)'
+    )
+    assert lines[2].startswith("[context] 1.000 · testproj-0001 · Ideas")
+    assert "UNATTENDED" in lines[2] and "marked UNATTENDED" in out
     assert "BODYONLY" not in out
     code, out, _ = cli("recall", "ocean", "--json")
     data = json.loads(out)
     assert data["mode"] == "semantic"
-    assert data["hits"][0]["hub"] == "personal"
-    assert data["hits"][0]["path"] == "Sea.md" and data["hits"][0]["line"] == 2
+    assert data["personal"][0]["hub"] == "personal"
+    assert data["personal"][0]["path"] == "Sea.md" and data["personal"][0]["line"] == 2
     code, out, _ = cli("recall", "ocean", "--unattended")
     assert "Sea.md" not in out and "testproj-0001" in out
     assert index.index_path(index_cfg(vault)).read_bytes() == before
@@ -121,7 +123,7 @@ def test_recall_falls_back_to_stems_then_bm25(vault, cli, ollama, monkeypatch):
     assert code == 0 and "falling back to BM25" in err
     data = json.loads(out)
     assert data["mode"] == "bm25"
-    assert [h["path"] for h in data["hits"]] == ["Sea.md"]
+    assert [h["path"] for h in data["personal"]] == ["Sea.md"]
     code, _, err = cli("index")
     assert code == 0  # nothing changed, so nothing to embed
     (vault.personal / "New.md").write_text("cat\n")
@@ -137,7 +139,9 @@ def test_model_mismatch_uses_bm25(vault, cli, ollama):
     )
     code, out, err = cli("recall", "rocket")
     assert code == 0 and "not built with other" in err
-    assert out.startswith('top 1 file(s) for "rocket" (bm25)')
+    assert out.startswith(
+        'top 0 context record(s), 1 personal note(s) for "rocket" (bm25)'
+    )
 
 
 def test_lexical_weight_mixes_bm25_ranks(vault, cli, ollama):
@@ -148,7 +152,7 @@ def test_lexical_weight_mixes_bm25_ranks(vault, cli, ollama):
     )
     code, out, _ = cli("recall", "ocean", "--json")
     data = json.loads(out)
-    assert data["mode"] == "hybrid" and data["hits"][0]["path"] == "Sea.md"
+    assert data["mode"] == "hybrid" and data["personal"][0]["path"] == "Sea.md"
 
 
 def test_fuse_weight_endpoints():
@@ -158,3 +162,55 @@ def test_fuse_weight_endpoints():
     semantic, lexical = hits("a", "b", "c"), hits("c", "b")
     assert [h.chunk for h in index.fuse(semantic, lexical, 0)] == ["a", "b", "c"]
     assert [h.chunk for h in index.fuse(semantic, lexical, 1)] == ["c", "b", "a"]
+
+
+def _crowd(vault):
+    """Four personal notes that all outrank the one middling context record."""
+    (vault.context / "idea-testproj-0002-record.md").write_text(
+        '---\ncategories: "[[Ideas]]"\ntype: "[[TestProj]]"\n'
+        "docket_id: testproj-0002\ntitle: cat ocean\n---\n"
+    )
+    for i in range(4):
+        (vault.personal / f"cat{i}.md").write_text(f"cat {i}\n")
+
+
+def _lists(cli, *argv):
+    code, out, err = cli("recall", "cat", "--json", *argv)
+    assert code == 0, err
+    data = json.loads(out)
+    return len(data["context"]), len(data["personal"])
+
+
+def test_recall_ranks_each_hub_on_its_own(vault, cli, ollama):
+    _notes(vault)
+    _crowd(vault)
+    cli("index")
+    assert _lists(cli) == (2, 3)
+    assert _lists(cli, "--k", "1") == (1, 1)
+    assert _lists(cli, "--k", "1", "--k-personal", "4") == (1, 4)
+    assert _lists(cli, "--all") == (2, 7)  # 4 cats, Sea, Space, Dashboard
+    code, out, _ = cli("recall", "cat", "--k", "1")
+    assert out.index("## context records (1)") < out.index("## personal notes (1)")
+    code, _, err = cli("recall", "cat", "--k-context", "0")
+    assert code == 2 and "--k-context must be at least 1" in err
+
+
+@pytest.mark.parametrize("mode", [(), ("--lexical",)])
+def test_recall_hub_env_default(vault, cli, ollama, monkeypatch, mode):
+    _notes(vault)
+    (vault.personal / "Pet.md").write_text("A cat.\n")  # --lexical needs the word
+    cli("index")
+
+    def searched(*argv):
+        return tuple(n > 0 for n in _lists(cli, *mode, *argv))
+
+    monkeypatch.setenv("DOCKET_RECALL_HUB", "personal")
+    assert searched() == (False, True)
+    assert searched("--hub", "context") == (True, False)
+    assert searched("--hub", "both") == (True, True)
+    assert searched("--unattended") == (True, False)
+    code, out, _ = cli("recall", "--full", "testproj-0001")
+    assert code == 0 and "testproj-0001" in out
+    monkeypatch.setenv("DOCKET_RECALL_HUB", "nope")
+    code, _, err = cli("recall", "cat")
+    assert code == 2 and "DOCKET_RECALL_HUB must be one of" in err

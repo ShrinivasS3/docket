@@ -12,8 +12,8 @@ touches file content outside `<!-- docket:begin X -->` / `<!-- docket:end X -->`
 markers.
 
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
-`idea import`, `dash`, `list`, `check`, `identity`, `config check`, `index`,
-`thread new`, `chat save`, `handoff new|take|done`, `question new|done`,
+`idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
+`config check`, `index`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
 `inbox`.
 
 ## docket init
@@ -66,14 +66,19 @@ It is meant for a Claude Code `SessionStart` hook: `docket brief $(basename $PWD
 
 `docket recall "<question>"` searches the context vault and, read-only, the
 personal vault. By default it is semantic: it ranks files by the exact cosine
-between the question and their best chunk, and prints the top `--k` (default 8)
-across both hubs with hub and score. It warns on stderr when the index is
+between the question and their best chunk. It prints two lists with scores:
+context records (`--k-context`, default 5), then personal notes (`--k-personal`,
+default 3). Each hub is ranked on its own, so long notes cannot crowd out a
+record on the same topic. `--k` sets both limits. It warns on stderr when the index is
 stale. When Ollama or the vectors are unavailable it ranks by BM25 over the
 index, and with no index at all it falls back to stem search. `[recall]
 lexical_weight` (0 to 1) mixes BM25 ranks into the semantic ranking.
-`--json` prints either mode as JSON.
+`--json` prints either mode as JSON, with a `context` and a `personal` list.
 
-`--hub personal|context|both` picks the vaults. `--scope project --project
+`--hub personal|context|both` picks the vaults. Without it, the
+`DOCKET_RECALL_HUB` environment variable sets the default, so each agent harness
+can choose its own; `--unattended` searches context only whatever it says.
+`--scope project --project
 <Anchor>` keeps that project's records, every project's gotchas and findings,
 and personal notes. `--scope isolated` keeps that project's records only.
 
@@ -118,14 +123,37 @@ that never received a commit looks like: the work may be sitting uncommitted
 in the tree. Only the checked-out branch's record can fire, since repo-wide
 dirt says nothing about a record whose branch is not checked out. Never a FAIL.
 
+## Verdicts
+
+    docket idea verdict <id> --verdict <value> [--status <Status>] [--note "<why>"]
+
+The values are `pending`, `supports`, `refutes` and `inconclusive`
+(`supported` is stored as `supports`). It writes `verdict` and `verdict_date`,
+and appends a `**Verdict note.**` line for `--note`. Any verdict but `pending`
+takes the record out of the unjudged and overdue-gate counts. Only a person sets
+a verdict: the command refuses `--unattended` and a machine configured as
+unattended. Records written by hand keep whatever verdict text they have.
+
+## Links
+
+    docket idea show <id>
+
+It prints one record of any kind: its frontmatter, the records its `parent`,
+`inherits`, `source`, `origin` and `chats` fields point to, and its backlinks,
+grouped by kind. A backlink is any record with a field that names the id or the
+file. Links written only in a body are not counted. It writes nothing.
+
 ## Threads and chats
 
     docket thread new --project <Anchor> --title <t> [--scope all|project|isolated]
     docket chat save --project <Anchor> --file <summary.md> [--thread <T-id>]
                      --harness <h> --model <m>
+    docket thread close <T-id>
 
 `thread new` writes `thread-T<NNNN>-<slug>.md`, whose body you then edit
-freely. `chat save` writes `chat-C<NNNN>-<slug>.md` from a file holding exactly
+freely. `thread close` moves it from `Open` to `Done`.
+
+`chat save` writes `chat-C<NNNN>-<slug>.md` from a file holding exactly
 `## Question`, `## Notes used`, `## Findings`, `## Decisions` and
 `## Open questions`, in that order. The first line under `## Question` becomes
 the title. With `--thread` it adds the chat id to the thread's `chats:` and the
