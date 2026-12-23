@@ -16,6 +16,9 @@ from docket.config import Config, DocketError
 
 SKIP_DIRS = {".git", ".obsidian", ".githooks", ".trash", "node_modules"}
 MANAGED_STATUSES = {"Completed", "In Progress", "Parked"}
+HAND_STATUSES = {"Falsified", "Superseded", "Retracted", "Reviving"}
+VERDICTS = ("pending", "supports", "refutes", "inconclusive")
+VERDICT_ALIASES = {"supported": "supports"}
 
 
 @dataclass

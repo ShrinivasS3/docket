@@ -12,8 +12,8 @@ touches file content outside `<!-- docket:begin X -->` / `<!-- docket:end X -->`
 markers.
 
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
-`idea import`, `dash`, `list`, `check`, `identity`, `config check`, `index`,
-`thread new`, `chat save`, `handoff new|take|done`, `question new|done`,
+`idea import`, `idea verdict`, `dash`, `list`, `check`, `identity`,
+`config check`, `index`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
 `inbox`.
 
 ## docket init
@@ -123,14 +123,28 @@ that never received a commit looks like: the work may be sitting uncommitted
 in the tree. Only the checked-out branch's record can fire, since repo-wide
 dirt says nothing about a record whose branch is not checked out. Never a FAIL.
 
+## Verdicts
+
+    docket idea verdict <id> --verdict <value> [--status <Status>] [--note "<why>"]
+
+The values are `pending`, `supports`, `refutes` and `inconclusive`
+(`supported` is stored as `supports`). It writes `verdict` and `verdict_date`,
+and appends a `**Verdict note.**` line for `--note`. Any verdict but `pending`
+takes the record out of the unjudged and overdue-gate counts. Only a person sets
+a verdict: the command refuses `--unattended` and a machine configured as
+unattended. Records written by hand keep whatever verdict text they have.
+
 ## Threads and chats
 
     docket thread new --project <Anchor> --title <t> [--scope all|project|isolated]
     docket chat save --project <Anchor> --file <summary.md> [--thread <T-id>]
                      --harness <h> --model <m>
+    docket thread close <T-id>
 
 `thread new` writes `thread-T<NNNN>-<slug>.md`, whose body you then edit
-freely. `chat save` writes `chat-C<NNNN>-<slug>.md` from a file holding exactly
+freely. `thread close` moves it from `Open` to `Done`.
+
+`chat save` writes `chat-C<NNNN>-<slug>.md` from a file holding exactly
 `## Question`, `## Notes used`, `## Findings`, `## Decisions` and
 `## Open questions`, in that order. The first line under `## Question` becomes
 the title. With `--thread` it adds the chat id to the thread's `chats:` and the

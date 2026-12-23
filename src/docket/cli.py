@@ -124,6 +124,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--dry-run", action="store_true")
 
+    q = idea_sub.add_parser("verdict", help="record your verdict on an idea")
+    q.add_argument("id")
+    q.add_argument(
+        "--verdict",
+        required=True,
+        help="pending, supports, refutes or inconclusive (supported = supports)",
+    )
+    q.add_argument(
+        "--status",
+        help="also set: Completed, Falsified, In Progress, Parked, Retracted, "
+        "Reviving or Superseded",
+    )
+    q.add_argument("--note", help="why, appended to the record")
+    q.add_argument(
+        "--unattended",
+        action="store_true",
+        help="refused: only a person sets a verdict",
+    )
+    q.add_argument("--dry-run", action="store_true")
+
     p = sub.add_parser("thread", help="working threads")
     thread_sub = p.add_subparsers(dest="thread_command", required=True)
     q = thread_sub.add_parser("new", help="start a thread note")
@@ -136,6 +156,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="record attended: false — for scheduled and autonomous writers",
     )
     q.add_argument("--dry-run", action="store_true")
+
+    q = thread_sub.add_parser("close", help="mark an open thread Done")
+    q.add_argument("id")
 
     p = sub.add_parser("chat", help="chat summaries")
     chat_sub = p.add_subparsers(dest="chat_command", required=True)
@@ -341,6 +364,21 @@ def dispatch(args: argparse.Namespace) -> int:
                 )
             )
             return 0
+        if args.idea_command == "verdict":
+            from docket.commands.verdict import run_idea_verdict
+
+            print(
+                run_idea_verdict(
+                    cfg,
+                    args.id,
+                    verdict=args.verdict,
+                    status=args.status,
+                    note=args.note,
+                    unattended=args.unattended,
+                    dry_run=args.dry_run,
+                )
+            )
+            return 0
         from docket.commands.idea import run_idea_import
 
         print(
@@ -350,8 +388,11 @@ def dispatch(args: argparse.Namespace) -> int:
         )
         return 0
     if args.command == "thread":
-        from docket.commands.thread import run_thread_new
+        from docket.commands.thread import run_thread_close, run_thread_new
 
+        if args.thread_command == "close":
+            print(run_thread_close(cfg, args.id))
+            return 0
         print(
             run_thread_new(
                 cfg,

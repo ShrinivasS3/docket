@@ -12,6 +12,7 @@ from docket.notes import load_records, next_number, slugify, today
 CATEGORY = "Threads"
 ID_PREFIX = "T"
 STATUS = "Open"
+CLOSED = "Done"
 BODY = "\n## Summary\n\n## Q1 — me\n"
 
 
@@ -53,3 +54,9 @@ def run_thread_new(
     write_text(cfg, path, fm.render(fields) + BODY, dry_run=dry_run)
     prefix = "[dry-run] " if dry_run else ""
     return f"{prefix}created  {path.name}"
+
+
+def run_thread_close(cfg: Config, docket_id: str) -> str:
+    return rec.transition(
+        cfg, docket_id, CATEGORY, before=STATUS, after=CLOSED, updates={}
+    )
