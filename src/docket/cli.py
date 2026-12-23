@@ -45,15 +45,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "recall", help="search the context vault, and the personal vault read-only"
     )
-    p.add_argument("query", nargs="?", help="words that must all appear")
+    p.add_argument("query", nargs="?", help="a question, or words to match")
     p.add_argument("--full", metavar="ID", help="print one whole context record")
-    p.add_argument("--all", action="store_true", help="bypass the output line cap")
+    p.add_argument("--all", action="store_true", help="bypass --k and the line cap")
+    p.add_argument(
+        "--lexical", action="store_true", help="stem search instead of semantic"
+    )
+    p.add_argument(
+        "--k", type=int, default=8, help="files a semantic recall shows (default 8)"
+    )
+    p.add_argument("--json", action="store_true", help="print results as JSON")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--attended", action="store_true", help="only records a human wrote")
     g.add_argument(
         "--unattended",
         action="store_true",
         help="only records written by a scheduled or autonomous process",
+    )
+
+    sub.add_parser(
+        "index", help="embed new and changed notes for semantic recall (needs Ollama)"
     )
 
     p = sub.add_parser("idea", help="idea notes")
@@ -199,8 +210,16 @@ def dispatch(args: argparse.Namespace) -> int:
                 full=args.full,
                 show_all=args.all,
                 attended=_attended(args),
+                lexical=args.lexical,
+                k=args.k,
+                as_json=args.json,
             )
         )
+        return 0
+    if args.command == "index":
+        from docket.index import build_index
+
+        print(build_index(cfg))
         return 0
     if args.command == "idea":
         if args.idea_command == "new":

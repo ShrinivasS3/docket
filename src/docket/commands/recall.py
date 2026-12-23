@@ -1,41 +1,49 @@
 """docket recall: ranked search over the context vault and, read-only, the
 personal vault.
 
-Matching is by stemmed terms (see docket.stem): every note that contains at
-least one query term is a hit, scored by how many distinct terms it contains,
-and hits are sorted by score descending, so a note matching one of two terms
-still appears, below one matching both. Stop words and one-character tokens
-are ignored. `[recall.aliases]` in config.toml (short = "phrase") expands
-both ways, on context records only: a record saying "sr" counts as saying
-"successor representation" and vice versa. Records are terse and derive
-from branch slugs, so they need it; personal notes are prose that spells
-things out, so they match on literal stems, where expansion would only cost
-precision.
+The default is semantic: files are ranked by the exact cosine between the query
+embedding and their best chunk in the index `docket index` builds (see
+docket.index). The top `--k` files across both hubs print, each tagged with its
+hub and score. When the index or Ollama cannot answer, recall says why on
+stderr and falls back to the stem search that `--lexical` asks for directly.
+
+Stem search matches stemmed terms (see docket.stem): every note that contains
+at least one query term is a hit, scored by how many distinct terms it
+contains, and hits are sorted by score descending, so a note matching one of
+two terms still appears, below one matching both. Stop words and one-character
+tokens are ignored. `[recall.aliases]` in config.toml (short = "phrase")
+expands both ways, on context records only: a record saying "sr" counts as
+saying "successor representation" and vice versa. Records are terse and derive
+from branch slugs, so they need it; personal notes are prose that spells things
+out, so they match on literal stems, where expansion would only cost precision.
 
 Context records are reported by frontmatter only: id, status, title, scope,
 path. The body is never printed; `--full <id>` prints one whole record.
-Personal-root notes are searched read-only when the configured root exists;
-a hit shows the best-matching line plus one line either side.
 
-Results are hard-tiered: every context record first, under its own header,
+Stem results are hard-tiered: every context record first, under its own header,
 then personal notes under theirs. A record matching one of two terms ranks
 above a note matching both: one is a verdict, the other a mention. Personal
 notes are capped at PERSONAL_CAP by default. Within a tier, up to
 FULL_FORMAT_MAX_HITS shown hits print in full; more print one compact line
 each. CAP bounds rendered lines as a backstop, never hits. Whenever a tier
 is cut, a count line says how many were shown, so the result is never
-silent. `--all` lifts both caps.
+silent. `--all` lifts both caps, and `--k` for semantic results.
 
-This module has no write path: it imports no write helper and reads files
-through Path.read_text only. tests/test_recall.py asserts both.
+This module has no write path: it imports no write helper and the index is
+opened read-only. tests/test_recall.py asserts both. It never reads stdin.
 """
 
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import dataclass
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from docket import frontmatter as fm
+from docket import index
 from docket.config import Config, DocketError
 from docket.notes import (
     Record,
@@ -53,6 +61,7 @@ FULL_FORMAT_MAX_HITS = 5
 LINE_WIDTH = 120
 COMPACT_WIDTH = 72
 CONTEXT_LINES = 1  # lines shown either side of a personal-root match
+TOP_K = 8  # files a semantic recall shows
 STOP_WORDS = frozenset(
     [
         "a",
@@ -91,6 +100,7 @@ class Hit:
     compact: str
     full: tuple[str, ...]
     unattended: bool = False  # written by a process with no human behind it
+    data: dict = field(default_factory=dict, compare=False)  # the --json form
 
 
 def _tokens(text: str) -> list[str]:
@@ -148,6 +158,19 @@ def _score_tag(score: int, n_terms: int) -> str:
     return f" · matched {score}/{n_terms}" if n_terms > 1 else ""
 
 
+def _record_data(record: Record, root: Path) -> dict:
+    scope = record.fields.get("scope") or []
+    return {
+        "hub": "context",
+        "path": record.path.relative_to(root).as_posix(),
+        "id": record.docket_id,
+        "title": record.title,
+        "status": record.status,
+        "scope": scope if isinstance(scope, list) else [scope],
+        "unattended": attended_flag(record) is False,
+    }
+
+
 def _record_hit(
     record: Record, root: Path, terms: list[str], aliases: list[Alias]
 ) -> Hit | None:
@@ -180,6 +203,7 @@ def _record_hit(
         compact,
         tuple(full),
         unattended=attended_flag(record) is False,
+        data=_record_data(record, root) | {"score": score},
     )
 
 
@@ -216,7 +240,14 @@ def _personal_hit(
     full.extend("  > " + _clip(line) for line in shown)
     matched = lines[idx].strip() if idx is not None else (shown[0] if shown else "")
     compact = f"[personal] {rel}{where} · {_clip(matched, COMPACT_WIDTH)}{tag}"
-    return Hit("personal", rel.lower(), score, compact, tuple(full))
+    data = {
+        "hub": "personal",
+        "path": rel,
+        "score": score,
+        "line": None if idx is None else idx + 1,
+        "snippet": _clip(matched),
+    }
+    return Hit("personal", rel.lower(), score, compact, tuple(full), data=data)
 
 
 def _full_record(cfg: Config, docket_id: str) -> str:
@@ -227,6 +258,112 @@ def _full_record(cfg: Config, docket_id: str) -> str:
             rel = record.path.relative_to(cfg.context).as_posix()
             return f"[context] {rel}\n{record.text.rstrip()}"
     raise DocketError(f"no context record with docket_id {docket_id}")
+
+
+def _unattended_note(marked: int) -> str:
+    noun = "record" if marked == 1 else "records"
+    return (
+        f"note: {marked} {noun} marked {UNATTENDED} — written by a "
+        "scheduled or autonomous process. No human read the work behind "
+        "them, so treat them as unreviewed."
+    )
+
+
+def _scope_tag(attended: bool | None) -> str:
+    if attended is None:
+        return ""
+    return (
+        f" [{'attended' if attended else UNATTENDED} records only; "
+        "personal notes not searched]"
+    )
+
+
+def _context_record(path: Path, text: str) -> Record | None:
+    try:
+        fm_text, body = fm.split(text)
+        if fm_text is None:
+            return None
+        return Record(path, fm.parse(fm_text), fm_text, body, text)
+    except fm.MalformedFrontmatter:
+        return None
+
+
+def _semantic_hit(
+    cfg: Config, found: index.FileHit, terms: list[str], attended: bool | None
+) -> tuple[dict, list[str]] | None:
+    """(json form, rendered lines) for one ranked file, or None when it is gone
+    or the attendance filter drops it."""
+    root = cfg.roots[found.hub]
+    if not found.path.is_file() or not found.path.is_relative_to(root):
+        return None
+    text = found.path.read_text(encoding="utf-8", errors="replace")
+    record = _context_record(found.path, text) if found.hub == "context" else None
+    if attended is not None and (
+        record is None or not matches_attended(record, attended)
+    ):
+        return None
+    tag = f"[{found.hub}] {found.score:.3f}"
+    if record is not None:
+        data = _record_data(record, root) | {"score": round(found.score, 4)}
+        head = [tag, record.docket_id or record.path.stem, record.category]
+        head += [record.project, f"status: {record.status or '-'}"]
+        if data["unattended"]:
+            head.append(UNATTENDED)
+        lines = [" · ".join(p for p in head if p), "  " + _clip(record.title)]
+        if data["scope"]:
+            lines.append("  scope: " + ", ".join(str(s) for s in data["scope"]))
+        lines.append("  " + data["path"])
+        return data, lines
+    rows = text.splitlines()
+    best = _best_line(terms, rows, [])
+    snippet = rows[best].strip() if best is not None else found.chunk
+    data = {
+        "hub": found.hub,
+        "path": found.path.relative_to(root).as_posix(),
+        "score": round(found.score, 4),
+        "line": None if best is None else best + 1,
+        "snippet": _clip(snippet),
+    }
+    where = "" if best is None else f":{best + 1}"
+    return data, [f"{tag} · {data['path']}{where}", "  > " + data["snippet"]]
+
+
+def _semantic(
+    cfg: Config,
+    query: str,
+    *,
+    k: int | None,
+    attended: bool | None,
+    as_json: bool,
+    warn: Callable[[str], None],
+) -> str:
+    ranked, stale = index.search(cfg, query)
+    if stale:
+        warn(f"index is stale ({stale} notes changed); run `docket index`")
+    terms = [stem(t) for t in _tokens(query) if len(t) >= 2 and t not in STOP_WORDS]
+    hits: list[tuple[dict, list[str]]] = []
+    for found in ranked:
+        if k is not None and len(hits) == k:
+            break
+        hit = _semantic_hit(cfg, found, terms, attended)
+        if hit is not None:
+            hits.append(hit)
+    if as_json:
+        return _json(query, "semantic", [data for data, _ in hits])
+    scope = _scope_tag(attended)
+    if not hits:
+        return f'no hits for "{query}"{scope}'
+    lines = [f'top {len(hits)} file(s) for "{query}" (semantic){scope}']
+    for _, block in hits:
+        lines.extend(block)
+    marked = sum(1 for data, _ in hits if data.get("unattended"))
+    if marked:
+        lines.append(_unattended_note(marked))
+    return "\n".join(lines)
+
+
+def _json(query: str, mode: str, hits: list[dict]) -> str:
+    return json.dumps({"query": query, "mode": mode, "hits": hits}, indent=2)
 
 
 def find_hits(cfg: Config, terms: list[str], attended: bool | None = None) -> list[Hit]:
@@ -252,27 +389,20 @@ def find_hits(cfg: Config, terms: list[str], attended: bool | None = None) -> li
     return hits
 
 
-def run_recall(
+def _lexical(
     cfg: Config,
-    query: str | None,
+    query: str,
     *,
-    full: str | None = None,
-    show_all: bool = False,
-    attended: bool | None = None,
-    cap: int = CAP,
+    show_all: bool,
+    attended: bool | None,
+    as_json: bool,
+    cap: int,
 ) -> str:
-    if full:
-        return _full_record(cfg, full)
-    if not query or not query.strip():
-        raise DocketError("recall needs a query, or --full <id>")
     terms = query_terms(query)
     hits = find_hits(cfg, terms, attended)
-    scope = ""
-    if attended is not None:
-        scope = (
-            f" [{'attended' if attended else UNATTENDED} records only; "
-            "personal notes not searched]"
-        )
+    if as_json:
+        return _json(query, "lexical", [hit.data for hit in hits])
+    scope = _scope_tag(attended)
     if not hits:
         return f'no hits for "{query}"{scope}'
     context = [hit for hit in hits if hit.root == "context"]
@@ -307,10 +437,51 @@ def run_recall(
             )
     marked = sum(1 for hit in hits if hit.unattended)
     if marked:
-        noun = "record" if marked == 1 else "records"
-        lines.append(
-            f"note: {marked} {noun} marked {UNATTENDED} — written by a "
-            "scheduled or autonomous process. No human read the work behind "
-            "them, so treat them as unreviewed."
-        )
+        lines.append(_unattended_note(marked))
     return "\n".join(lines)
+
+
+def _warn(message: str) -> None:
+    print(f"docket: {message}", file=sys.stderr)
+
+
+def run_recall(
+    cfg: Config,
+    query: str | None,
+    *,
+    full: str | None = None,
+    show_all: bool = False,
+    attended: bool | None = None,
+    cap: int = CAP,
+    lexical: bool = False,
+    k: int = TOP_K,
+    as_json: bool = False,
+) -> str:
+    if full:
+        if as_json:
+            raise DocketError("--json does not apply to --full")
+        return _full_record(cfg, full)
+    if not query or not query.strip():
+        raise DocketError("recall needs a query, or --full <id>")
+    if k < 1:
+        raise DocketError("--k must be at least 1")
+    if not lexical:
+        try:
+            return _semantic(
+                cfg,
+                query,
+                k=None if show_all else k,
+                attended=attended,
+                as_json=as_json,
+                warn=_warn,
+            )
+        except index.IndexUnavailable as exc:
+            _warn(f"{exc}; falling back to stem search")
+    return _lexical(
+        cfg,
+        query,
+        show_all=show_all,
+        attended=attended,
+        as_json=as_json,
+        cap=cap,
+    )

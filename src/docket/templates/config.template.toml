@@ -39,6 +39,11 @@ target = "<DASHBOARD_TARGET>"  # mac: ~/Developer/MineHQ/Dashboard.md
 # complete while missing half the work.
 "*"              = "idea"
 
+# [recall]
+# Ollama model `docket index` and semantic `docket recall` embed with. Omitted
+# because the default is the live value. Changing it re-embeds everything.
+# embed_model = "embeddinggemma"
+
 [recall.aliases]
 # short form = phrase. `docket recall` expands both ways on the note side, so a
 # query for either spelling finds notes that use the other. Keys match as whole

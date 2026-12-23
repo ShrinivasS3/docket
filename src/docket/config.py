@@ -29,9 +29,11 @@ class DashConfig:
 
 @dataclass(frozen=True)
 class RecallConfig:
-    """[recall.aliases]: short form -> phrase, expanded both ways by recall."""
+    """[recall]: the embedding model for semantic recall, and [recall.aliases]
+    (short form -> phrase), expanded both ways by lexical recall."""
 
     aliases: tuple[tuple[str, str], ...] = ()
+    embed_model: str = "embeddinggemma"
 
 
 @dataclass(frozen=True)
@@ -199,7 +201,10 @@ def _recall_config(raw: dict) -> RecallConfig:
                 f"config [recall.aliases] {short!r} must map to a non-empty string"
             )
         aliases.append((str(short).strip(), phrase.strip()))
-    return RecallConfig(aliases=tuple(aliases))
+    model = raw.get("embed_model", RecallConfig.embed_model)
+    if not isinstance(model, str) or not model.strip():
+        raise DocketError("config [recall] embed_model must be a non-empty string")
+    return RecallConfig(aliases=tuple(aliases), embed_model=model.strip())
 
 
 def _dash_config(raw: dict) -> DashConfig:

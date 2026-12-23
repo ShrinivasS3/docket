@@ -12,7 +12,7 @@ touches file content outside `<!-- docket:begin X -->` / `<!-- docket:end X -->`
 markers.
 
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
-`idea import`, `dash`, `list`, `check`, `identity`, `config check`.
+`idea import`, `dash`, `list`, `check`, `identity`, `config check`, `index`.
 
 ## docket init
 
@@ -62,8 +62,20 @@ nearest deadline naming the project. Fields degrade one by one when a file
 is missing, output is fitted to about 250 tokens, and nothing is written.
 It is meant for a Claude Code `SessionStart` hook: `docket brief $(basename $PWD)`.
 
-`docket recall "<words>"` searches the context vault and, read-only, the
-personal vault. Terms are stemmed (aggregation matches aggregate) and every
+`docket recall "<question>"` searches the context vault and, read-only, the
+personal vault. By default it is semantic: it ranks files by the exact cosine
+between the question and their best chunk, and prints the top `--k` (default 8)
+across both hubs with hub and score. It warns on stderr when the index is
+stale, and falls back to stem search when the index or Ollama is unavailable.
+`--json` prints either mode as JSON.
+
+`docket index` builds that index (`index.sqlite` beside the config file, the
+one write outside the three roots). It embeds only new or changed chunks with
+`[recall] embed_model` (default `embeddinggemma`, via a local Ollama). It skips
+empty anchors, README, hidden directories, `Templates/`, `Attachments/`, files
+over 300 KB and notes marked `docket: false`.
+
+`--lexical` runs the stem search. Terms are stemmed (aggregation matches aggregate) and every
 note containing at least one term is a hit, ranked by how many terms it
 contains. Results are tiered: every context record first, then personal
 notes, each under its own header, because a record is a verdict and a note is
