@@ -100,8 +100,9 @@ def test_init_verifies_brief_and_check(vault, repo, cli):
     assert "verify    docket check — passes" in out
 
 
-def test_init_refuses_a_directory_outside_the_projects_root(vault, cli):
+def test_init_refuses_a_directory_outside_the_projects_root(vault, cli, monkeypatch):
     (vault.root / "elsewhere").mkdir()
+    monkeypatch.chdir(vault.projects)  # a path argument is relative to the cwd
     code, _, err = cli("init", "../elsewhere")
     assert code == 2 and "projects root" in err
 

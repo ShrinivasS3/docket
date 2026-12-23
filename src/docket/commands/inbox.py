@@ -21,7 +21,7 @@ def _waiting(record: Record, to: str) -> bool:
     }.get(to)
 
 
-def _age(record: Record) -> tuple[str, str]:
+def age_key(record: Record) -> tuple[str, str]:
     created = to_date(record.fields.get("created"))
     return (created.isoformat() if created else "", record.docket_id or "")
 
@@ -38,7 +38,7 @@ def run_inbox(
             if _waiting(r, to) and (not wanted or (r.project or "").lower() == wanted)
         ),
         # handoffs first, then questions; oldest first within each
-        key=lambda r: (r.category != "Handoffs", *_age(r)),
+        key=lambda r: (r.category != "Handoffs", *age_key(r)),
     )
     items = [
         {
@@ -47,7 +47,7 @@ def run_inbox(
             "project": r.project,
             "title": r.title,
             "from": fm.get_field(r.fields, "from"),
-            "created": _age(r)[0],
+            "created": age_key(r)[0],
             "path": r.path.relative_to(cfg.context).as_posix(),
         }
         for r in found

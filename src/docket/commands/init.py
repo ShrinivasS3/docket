@@ -25,7 +25,13 @@ from docket import gitinfo, templates
 from docket.blocking import registered_dirs
 from docket.config import Config, DocketError, insert_branch_pattern
 from docket.fsio import read_text, write_config, write_text
-from docket.notes import is_container, project_id
+from docket.notes import (
+    dir_in_projects,
+    enclosing_repo,
+    is_container,
+    is_path_arg,
+    project_id,
+)
 
 LIMIT_MB = 50
 LIMIT_BYTES = LIMIT_MB * 1024 * 1024
@@ -490,12 +496,19 @@ def resolve_target(
     *,
     namespace: str | None = None,
     override_id: str | None = None,
+    to_repo: bool = False,
 ) -> Target:
-    """A repo by directory name under the projects root, or the current
-    directory when no name is given. Refuses anything outside the root: every
-    write below assumes it is inside one, and the guard would fail late."""
-    path = (cfg.projects / name) if name else Path.cwd()
-    path = path.expanduser()
+    """A repo by directory name under the projects root, by path (against the
+    current directory), or the current directory when no name is given.
+    `to_repo` maps a path to the repo that contains it. Refuses anything outside
+    the root: every write below assumes it is inside one, and the guard would
+    fail late."""
+    if name and is_path_arg(name):
+        path = dir_in_projects(cfg, name)
+        if to_repo:
+            path = enclosing_repo(cfg, path) or path
+    else:
+        path = ((cfg.projects / name) if name else Path.cwd()).expanduser()
     if not path.is_dir():
         raise DocketError(f"not a directory: {path}")
     resolved = path.resolve()
@@ -540,7 +553,7 @@ def check_repos(cfg: Config, name: str | None) -> tuple[str, int]:
     all — only a count, so the skip is visible without being an entry that
     reads as a finding on every run."""
     if name:
-        targets = [resolve_target(cfg, name)]
+        targets = [resolve_target(cfg, name, to_repo=True)]
     else:
         root = cfg.projects.expanduser().resolve()
         targets = [
@@ -573,7 +586,7 @@ def _verify(target: Target) -> list[str]:
 
     lines = []
     try:
-        text = run_brief(target.cfg, target.name)
+        text = run_brief(target.cfg, str(target.path))
         head = text.splitlines()[0] if text.splitlines() else ""
         lines.append(f"verify    docket brief — {len(text)} chars, {head}")
     except DocketError as exc:

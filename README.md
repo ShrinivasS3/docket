@@ -63,6 +63,18 @@ count, the active idea and its gate, the last three ledger rows from
 nearest deadline naming the project. Fields degrade one by one when a file
 is missing, output is fitted to about 250 tokens, and nothing is written.
 It is meant for a Claude Code `SessionStart` hook: `docket brief $(basename $PWD)`.
+It adds a `Waiting:` line when the project has open handoffs or questions.
+
+A project argument that is `.` or contains a path separator is a path against the
+current directory: it must lie under the projects root and maps to the repo that
+contains it. `init --check` follows the same rule. A nested repo named without a
+path from the root, such as `brief group/repo`, therefore resolves only from the
+projects root.
+
+`docket brief --hub` prints a digest across all projects within the same budget:
+open handoffs, open questions for you, overdue gates, and the newest three
+findings or gotchas of the last 7 days. Plain `docket brief` prints the brief of
+the repo you are in, and the hub brief outside any repo.
 
 `docket recall "<question>"` searches the context vault and, read-only, the
 personal vault. By default it is semantic: it ranks files by the exact cosine

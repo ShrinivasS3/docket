@@ -284,8 +284,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="record attended: false — for scheduled and autonomous writers",
     )
 
-    p = sub.add_parser("brief", help="~200-token digest of one project, from files")
-    p.add_argument("project", help="repo directory name under the projects root")
+    p = sub.add_parser(
+        "brief", help="~200-token digest of one project or of all, from files"
+    )
+    g = p.add_mutually_exclusive_group()
+    g.add_argument(
+        "project",
+        nargs="?",
+        help="repo name under the projects root, or a path such as . (default: "
+        "the repo you are in, else the hub brief)",
+    )
+    g.add_argument("--hub", action="store_true", help="digest across all projects")
     return parser
 
 
@@ -499,9 +508,10 @@ def dispatch(args: argparse.Namespace) -> int:
         print(run_identity(cfg, unattended=args.unattended))
         return 0
     if args.command == "brief":
-        from docket.commands.brief import run_brief
+        from docket.commands.brief import current_repo, run_brief, run_hub_brief
 
-        print(run_brief(cfg, args.project))
+        name = None if args.hub else args.project or current_repo(cfg)
+        print(run_brief(cfg, name) if name else run_hub_brief(cfg))
         return 0
     if args.command == "init":
         from docket.commands.init import run_init

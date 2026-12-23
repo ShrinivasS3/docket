@@ -12,6 +12,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from docket import frontmatter as fm
+from docket import gitinfo
 from docket.config import Config, DocketError
 
 SKIP_DIRS = {".git", ".obsidian", ".githooks", ".trash", "node_modules"}
@@ -301,3 +302,35 @@ def resolve_repo(cfg: Config, name: str) -> Path:
     if not repo.is_dir():
         raise DocketError(f"repo not found under {cfg.projects}: {name}")
     return repo
+
+
+def is_path_arg(arg: str) -> bool:
+    """Whether a project argument is a path (against the current directory)
+    rather than a name under the projects root."""
+    return arg in (".", "..") or "/" in arg or os.sep in arg
+
+
+def enclosing_repo(cfg: Config, path: Path) -> Path | None:
+    """The nearest directory at or above `path`, below the projects root, that
+    is a git repo or carries a .docket.toml; None when there is none."""
+    root = cfg.projects.expanduser().resolve()
+    resolved = path.resolve()
+    for candidate in (resolved, *resolved.parents):
+        if candidate == root or not candidate.is_relative_to(root):
+            break
+        if gitinfo.has_git(candidate) or (candidate / ".docket.toml").is_file():
+            return candidate
+    return None
+
+
+def dir_in_projects(cfg: Config, arg: str) -> Path:
+    """A path argument as a directory strictly below the projects root."""
+    path = Path(arg).expanduser().resolve()
+    root = cfg.projects.expanduser().resolve()
+    if not path.is_dir():
+        raise DocketError(f"not a directory: {path}")
+    if path == root:
+        raise DocketError(f"{path} is the projects root itself, not a project")
+    if not path.is_relative_to(root):
+        raise DocketError(f"{path} is not under the projects root {root}")
+    return path
