@@ -37,6 +37,10 @@ dt{opacity:.65}
 dd{margin:0;overflow-wrap:anywhere}
 .rest>summary{cursor:pointer}
 .rest h2{margin:0}
+h3{font-size:14px;margin:12px 0 4px}
+ul{margin:0;padding-left:20px}
+.done{opacity:.55}
+.late{color:var(--accent);font-weight:600}
 [hidden]{display:none}
 """
 
@@ -72,7 +76,10 @@ def _rows(area: dict) -> list[tuple[str, str]]:
     """(label, html) pairs of a card."""
     left, begin = area["left_off"], area["begin"]
     rows = []
-    if begin:
+    from_gate = bool(begin) and begin["source"] == "gate"
+    if from_gate:
+        rows.append(("Where to begin", "Gate: " + esc(begin["text"])))
+    elif begin:
         rows.append(("Where to begin", esc(begin["text"]) + _muted(begin["source"])))
     if "commit" in left:
         c = left["commit"]
@@ -83,7 +90,8 @@ def _rows(area: dict) -> list[tuple[str, str]]:
     if "idea" in left:
         i = left["idea"]
         rows.append(("Active idea", _obsidian(i["path"], f"{i['id']} {i['title']}")))
-        rows.append(("Gate", esc(i["gate"] or "none set")))
+        if not from_gate:
+            rows.append(("Gate", esc(i["gate"] or "none set")))
         rows.append(("Verdict", esc(i["verdict"])))
     if "ledger" in left:
         rows.append(("Last run", esc(left["ledger"])))
@@ -120,12 +128,65 @@ def _select(name: str, label: str, values: list[str]) -> str:
     )
 
 
-def render(areas: list[dict], now: dt.date) -> str:
+def _list(title: str, items: list[str]) -> str:
+    if not items:
+        return ""
+    return f"<h3>{title} ({len(items)})</h3><ul>{''.join(items)}</ul>"
+
+
+def _late(flag: bool) -> str:
+    return ' <span class="late">overdue</span>' if flag else ""
+
+
+def _waiting(waiting: dict) -> str:
+    def row(item: dict, extra: str) -> str:
+        link = _obsidian(item["path"], f"{item['id']} {item['title']}")
+        return f"<li>{link}{_muted(extra)}</li>"
+
+    parts = _list(
+        "Open handoffs",
+        [row(r, f"to {r['to']}, {r['project']}") for r in waiting["handoffs"]],
+    )
+    parts += _list(
+        "Questions for me", [row(r, r["project"]) for r in waiting["questions"]]
+    )
+    parts += _list("Overdue gates", [row(r, f"{r['days']}d") for r in waiting["gates"]])
+    return parts or "<p class=muted>Nothing.</p>"
+
+
+def _date_row(item: dict) -> str:
+    when = item["date"] or "date unknown"
+    return f"<li>{when} · {esc(item['text'])}{_late(item['overdue'])}</li>"
+
+
+def _week(week: dict) -> str:
+    habits = [
+        f'<li class="{"done" if h["done"] else "due"}">{esc(h["area"])}'
+        f"{_muted(' '.join(filter(None, [h['when'], h['slot']])))} "
+        f"<b>{'done' if h['done'] else 'due'}</b></li>"
+        for h in week["habits"]
+    ]
+    actions = [
+        f"<li>{esc(a['text'])}"
+        + (f" · due {a['due']}" if a["due"] else "")
+        + _late(a["overdue"])
+        + f" {_obsidian(a['path'], a['note'])}</li>"
+        for a in week["actions"]
+    ]
+    parts = "<p>Exam week: hobby habits are paused.</p>" if week["exam_week"] else ""
+    parts += _list("Habits", habits) + _list("PI actions", actions)
+    parts += _list("Deadlines and dates", [_date_row(d) for d in week["dates"]])
+    parts += "".join(f"<p>{esc(w)}</p>" for w in week["warnings"])
+    return parts or "<p class=muted>Nothing.</p>"
+
+
+def render(areas: list[dict], dated: dict, now: dt.date) -> str:
     def cards(*statuses: str) -> str:
         found = [_card(a) for a in areas if a["status"] in statuses]
         return "".join(found) or "<p class=muted>None.</p>"
 
-    later = "<p class=muted>Not built yet.</p>"
+    upcoming = "".join(_date_row(d) for d in dated["upcoming"])
+    upcoming = f"<ul>{upcoming}</ul>" if upcoming else "<p class=muted>Nothing.</p>"
     rest = sum(1 for a in areas if a["status"] in ("stalled", "cold"))
     kinds = sorted({a["kind"] for a in areas})
     hubs = sorted({a["hub"] for a in areas})
@@ -139,11 +200,11 @@ def render(areas: list[dict], now: dt.date) -> str:
 <p class=muted>Generated {now.isoformat()} by <code>docket hq</code>. Read-only.</p>
 <div class="bar"><input id="q" type="search" placeholder="Search" aria-label="Search">
 {_select("kind", "All kinds", kinds)}{_select("hub", "All hubs", hubs)}</div>
-<section><h2>Waiting on you</h2>{later}</section>
-<section><h2>Today and this week</h2>{later}</section>
+<section><h2>Waiting on you</h2>{_waiting(dated["waiting"])}</section>
+<section><h2>Today and this week</h2>{_week(dated["week"])}</section>
 <section><h2>Hot</h2>{cards("hot")}</section>
 <section><h2>Warm</h2>{cards("warm")}</section>
-<section><h2>Upcoming</h2>{later}</section>
+<section><h2>Upcoming</h2>{upcoming}</section>
 <details class="rest"><summary><h2>Stalled and Cold ({rest})</h2></summary>
 {cards("stalled", "cold")}</details>
 <script>{JS}</script></body></html>

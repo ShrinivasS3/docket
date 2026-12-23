@@ -85,6 +85,8 @@ class Note:
     rel: str
     tags: frozenset[str]
     dates: frozenset[dt.date]
+    kind: str = ""
+    body: str = ""
 
 
 def _strings(value: object, where: str) -> tuple[str, ...]:
@@ -225,8 +227,11 @@ def _note_tags(fields: dict, body: str) -> frozenset[str]:
 class Sources:
     """Everything read once and shared by all areas."""
 
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, now: dt.date):
         self.cfg = cfg
+        self.now = now
+        # area name -> dates by kind of event, filled as areas are built
+        self.evidence: dict[str, dict[str, set[dt.date]]] = {}
         self.records = load_visible(cfg.context)
         self._commits: dict[Path, list[Commit]] = {}
 
@@ -264,12 +269,23 @@ class Sources:
             fields = fields or {}
             rel = _nfc(relative.as_posix())
             dates = set(self.history.get(rel, ()))
-            created = to_date(fields.get("created"))
-            if created:
-                dates.add(created)
+            for key in ("created", "date", "updated"):
+                value = fields.get(key)
+                when = to_date(value[:10] if isinstance(value, str) else value)
+                if when and when <= self.now:  # a planned date is not work done
+                    dates.add(when)
             if not gitinfo.has_git(root):
                 dates.add(dt.date.fromtimestamp(path.stat().st_mtime))
-            found.append(Note(path, rel, _note_tags(fields, body), frozenset(dates)))
+            found.append(
+                Note(
+                    path,
+                    rel,
+                    _note_tags(fields, body),
+                    frozenset(dates),
+                    str(fields.get("kind") or "").strip().lower(),
+                    body,
+                )
+            )
         return found
 
 
@@ -398,6 +414,12 @@ def _begin(
     return None
 
 
+def _gate(left: dict) -> dict | None:
+    """With nothing else to begin from, the active idea's gate."""
+    gate = left.get("idea", {}).get("gate")
+    return {"source": "gate", "text": gate} if gate else None
+
+
 def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
     cfg = sources.cfg
     warnings: list[str] = []
@@ -416,16 +438,22 @@ def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
     dates = [c.date for c in unique.values()]
 
     records = [r for r in sources.records if area.anchor and _links(r, area.anchor)]
-    for record in records:
-        for key in ("created", "verdict_date"):
-            when = to_date(record.fields.get(key))
-            if when:
-                dates.append(when)
+    record_dates = [
+        when
+        for record in records
+        for key in ("created", "verdict_date")
+        if (when := to_date(record.fields.get(key)))
+    ]
 
     notes = matching_notes(area, sources)
     keyed = {f"note:{n.rel}:{day}": day for n in notes for day in n.dates}
     keyed.update(loose)
-    dates += keyed.values()
+    sources.evidence[area.name] = {
+        "commit": set(dates),
+        "record": set(record_dates),
+        "note": set(keyed.values()),
+    }
+    dates += record_dates + list(keyed.values())
     dates = [min(d, now) for d in dates]
 
     chats = sorted((r for r in records if r.category == "Chats"), key=age_key)
@@ -485,14 +513,14 @@ def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
         "events_14d": sum(1 for d in dates if (now - d).days <= HOT_WINDOW),
         "summary": "",
         "left_off": left,
-        "begin": _begin(records, ordered, chat),
+        "begin": _begin(records, ordered, chat) or _gate(left),
         "warnings": warnings,
     }
 
 
-def build(cfg: Config, areas: list[Area], now: dt.date) -> list[dict]:
+def build(sources: Sources, areas: list[Area]) -> list[dict]:
     """Every area, hottest first, then most recently worked."""
-    sources = Sources(cfg)
+    now = sources.now
     built = [build_area(area, sources, now) for area in areas]
     built.sort(key=lambda a: a["name"].lower())
     built.sort(key=lambda a: a["last_event"] or "", reverse=True)

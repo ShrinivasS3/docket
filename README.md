@@ -45,7 +45,8 @@ An area's events are:
   trailer. `folders` count the same way, by commits that touch them
 - the `created` and `verdict_date` of records that link its anchor
 - for each matching personal note, the dates of the commits that changed it, its
-  `created` field, and the modification date of an uncommitted edit.
+  `created`, `date` and `updated` fields (not future ones), and the modification
+  date of an uncommitted edit.
   Autocommits count here because they are the only history of hand edits. A
   commit touching more than 20 files is an import or restructure and counts for
   nothing. Excluded notes (`docket: false`, `.docketignore`) never count
@@ -59,7 +60,36 @@ An area's events are:
 
 "Where to begin" is the first of: an open handoff to `local`, an open question
 for you, the next unchecked `- [ ]` in `IMPLEMENTATION_PLAN.md`, the first open
-question of the latest chat.
+question of the latest chat. With none of these it is the active idea's gate.
+
+The rest of the page is dated. A week is Monday to Sunday.
+
+- **Waiting on you**: the open handoffs, questions for you and overdue gates
+  that `brief --hub` counts
+- **Today and this week**: habits due, unchecked PI actions, and pending
+  deadlines of this week or already missed
+- **Upcoming**: deadlines, term start and exams after this week, up to 30 days
+
+`schedule.yaml` is optional:
+
+    term:
+      start: 2027-01-11
+      exams: [{start: 2027-03-01, end: 2027-03-06}]
+    habits:
+      - area: Running        # an area name
+        every: week          # week | month
+        weeks: [1, 3]        # optional: weeks of the month
+        day: saturday
+        slot: morning        # free text
+        done_when: note      # event | commit | record | note | {note: <pattern>}
+    pi_meeting:
+      actions_heading: Actions
+
+A habit is done when the area has that kind of event in the week, or in the
+month for a monthly habit with no `weeks`. A week that overlaps an exam range
+pauses the habits of `hobby` areas. PI actions are the unchecked `- [ ]` items
+under the actions heading of personal notes with `kind: pi-meeting`; a due date
+is written `due 2027-01-20`, `[due:: 2027-01-20]` or `📅 2027-01-20`.
 
 ## docket run record
 

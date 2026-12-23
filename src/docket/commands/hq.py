@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from docket import hq, hqpage
+from docket import hq, hqpage, hqweek
 from docket.config import Config, DocketError, Refused
 from docket.notes import today
 
@@ -79,16 +79,20 @@ def run_hq(
             f"no areas file at {source}; run `docket hq --draft-areas` and edit it"
         )
     schedule = cfg.hq.schedule or cfg.personal / SCHEDULE_FILE
-    if schedule.is_file() and not isinstance(hq.read_yaml(schedule), dict | None):
-        raise DocketError(f"{schedule}: expected a mapping")
+    data = hq.read_yaml(schedule) if schedule.is_file() else None
+    plan = hqweek.parse_schedule(data, str(schedule))
     now = today()
-    built = hq.build(cfg, hq.load_areas(source), now)
+    listed = hq.load_areas(source)
+    sources = hq.Sources(cfg, now)
+    built = hq.build(sources, listed)
+    dated = hqweek.build_dated(sources, listed, plan, now)
     if as_json:
-        return json.dumps({"generated": now.isoformat(), "areas": built}, indent=2)
+        report = {"generated": now.isoformat(), **dated, "areas": built}
+        return json.dumps(report, indent=2)
     target = _outside_vaults(cfg, cfg.hq.output or _hub_dir(cfg) / "HQ.html")
     if dry_run:
         head = f"[dry-run] would write {target}"
     else:
-        changed = hqpage.write_page(target, hqpage.render(built, now))
+        changed = hqpage.write_page(target, hqpage.render(built, dated, now))
         head = f"{'wrote' if changed else 'unchanged'}  {target}"
     return "\n".join([head, *_table(built)])
