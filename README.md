@@ -107,6 +107,11 @@ that still match and calls nothing.
 | hub `personal`, or kind `hobby` | local Ollama at `localhost:11434` only | commits, records, ledger, plan step, note excerpts |
 | every other area | OpenRouter, key in `OPENROUTER_API_KEY` | context records, git logs outside the personal vault, and notes with `share: cloud` |
 
+A record whose `origin`, `source` or `sources` cites a personal note (a
+`personal:` prefix or a path in the personal vault) keeps its text out of cloud
+prompts unless that note says `share: cloud`. It still counts as an event. A
+quote pasted into a record with no such citation is not detected.
+
 With no key, no `lab_model`, or a backend that does not answer, the slot stays
 empty and the page is still written. A local model named `*cloud` is refused,
 because Ollama forwards those off the machine.

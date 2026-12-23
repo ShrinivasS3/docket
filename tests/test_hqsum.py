@@ -168,3 +168,49 @@ def test_local_call_stays_on_this_machine(monkeypatch) -> None:
     monkeypatch.setattr(hqsum, "_post", post)
     assert hqsum.call_local("m", json.dumps("p")) == "ok"
     assert seen["url"].startswith("http://localhost:")
+
+
+def _chat(world, origin: str) -> None:
+    (world.context / "alpha.md").write_text("")
+    (world.context / "chat-C0001-x.md").write_text(
+        '---\ncategories: "[[Chats]]"\ntype: "[[alpha]]"\ndocket_id: C0001\n'
+        f"created: {days_ago(1)}\n{origin}\n---\n\n## Decisions\n\n- quoted line\n"
+    )
+    world.areas.write_text(
+        "- {name: Alpha, kind: research, hub: lab, repo: alpha, anchor: alpha}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "origin: personal:diary.md",
+        "origin: personal:diary.md@blob:0123456789abcdef",
+        "origin: personal:gone.md",
+        "source: ['[[x]]', '{vault}/diary.md']",
+        "sources: PERSONAL/diary.md",
+        "sources: diary.md",
+    ],
+)
+def test_record_citing_a_private_note_stays_local(cli, world, calls, origin) -> None:
+    _chat(world, origin.replace("{vault}", str(world.personal)))
+    _run(cli, world)
+    (cloud,) = calls.cloud
+    assert "quoted line" not in cloud and "Commit" in cloud
+    # it still counts as an event
+    out = json.loads(cli("hq", "--areas", str(world.areas), "--json")[1])
+    assert out["areas"][0]["events"] == 3  # two commits and the record
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "origin: personal:open.md",
+        "source: '{vault}/open.md'",
+        "origin: context:thread-T0001.md@blob:0123456789abcdef",
+    ],
+)
+def test_record_citing_a_shared_note_is_sent(cli, world, calls, origin) -> None:
+    _chat(world, origin.replace("{vault}", str(world.personal)))
+    _run(cli, world)
+    assert "quoted line" in calls.cloud[0]

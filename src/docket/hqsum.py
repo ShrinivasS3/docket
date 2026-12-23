@@ -13,7 +13,9 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sqlite3
+import unicodedata
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -23,6 +25,7 @@ from pathlib import Path
 from docket import frontmatter as fm
 from docket import hq
 from docket.config import Config
+from docket.notes import Record
 
 CACHE_FILE = "hq-cache.sqlite"
 # Fixed, not $OLLAMA_HOST: a personal prompt must not be sent anywhere else.
@@ -40,6 +43,9 @@ ASK = (
     "Say in one plain sentence of at most 25 words where this work stands. "
     "Use only the facts below. Reply with the sentence only.\n\n"
 )
+
+
+_SUFFIX = re.compile(r"@(blob:)?[0-9a-fA-F]{7,}$")  # a pinned commit or blob
 
 
 class Unavailable(Exception):
@@ -94,12 +100,51 @@ def is_local(area: hq.Area) -> bool:
     return area.hub == "personal" or area.kind == "hobby"
 
 
-def _shared(note: hq.Note) -> bool:
+def _shared(path: Path) -> bool:
     try:
-        fields, _ = fm.load(note.path.read_text(encoding="utf-8", errors="replace"))
+        fields, _ = fm.load(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, fm.MalformedFrontmatter):
         return False
     return str((fields or {}).get("share", "")).strip().lower() == "cloud"
+
+
+def _folded(path: Path) -> Path:
+    # the macOS filesystem ignores case and Unicode form, so the check must too
+    return Path(unicodedata.normalize("NFC", str(path)).casefold())
+
+
+def _cited_note(value: str, cfg: Config) -> Path | None:
+    """The personal-vault file a citation points at, or None when it points
+    elsewhere. It need not exist."""
+    text = _SUFFIX.sub("", value.strip())
+    vault = cfg.personal.expanduser().resolve()
+    if text.lower().startswith("personal:"):
+        return vault / text[len("personal:") :].strip()
+    if not text or text.startswith("[[") or text.lower().startswith("context:"):
+        return None
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        if path.parts[0].casefold() == vault.name.casefold():
+            path = vault.parent / path
+        elif (vault / path).is_file() and not (cfg.context / path).is_file():
+            path = vault / path
+        else:
+            return None
+    path = path.resolve()
+    return path if _folded(path).is_relative_to(_folded(vault)) else None
+
+
+def quotes_private(record: Record, cfg: Config) -> bool:
+    """Whether a record's `origin`, `source` or `sources` cites a personal note
+    that does not say `share: cloud`. A cited note that is gone counts as not
+    shared. Such a record's text stays out of cloud prompts."""
+    for key in ("origin", "source", "sources"):
+        value = record.fields.get(key)
+        for item in value if isinstance(value, list) else [value]:
+            note = _cited_note(item, cfg) if isinstance(item, str) else None
+            if note is not None and not _shared(note):
+                return True
+    return False
 
 
 def _record_lines(records: list) -> list[str]:
@@ -121,21 +166,24 @@ def _record_lines(records: list) -> list[str]:
     return lines
 
 
-def build_prompt(area: hq.Area, material: dict, personal: Path) -> str | None:
+def build_prompt(area: hq.Area, material: dict, cfg: Config) -> str | None:
     """The prompt for one area, or None when there is nothing to say. It holds no
     date of today, so an unchanged area hashes the same tomorrow."""
     local = is_local(area)
-    vault = personal.expanduser().resolve()
+    vault = cfg.personal.expanduser().resolve()
     lines = [
         f"Commit {c.date}: {c.subject}"
         for c in material["commits"]
         if local or not c.repo.resolve().is_relative_to(vault)
     ][:MAX_COMMITS]
-    lines += _record_lines(material["records"])
+    records = material["records"]
+    if not local:
+        records = [r for r in records if not quotes_private(r, cfg)]
+    lines += _record_lines(records)
     if local:
         lines += material["files"]  # plan step and ledger row, from repo files
     notes = sorted(
-        (n for n in material["notes"] if local or _shared(n)),
+        (n for n in material["notes"] if local or _shared(n.path)),
         key=lambda n: (max(n.dates, default=dt.date.min), n.rel),
         reverse=True,
     )
@@ -203,7 +251,7 @@ def summarize(
             if entry["status"] not in ("hot", "warm"):
                 continue
             area = by_name[entry["name"]]
-            prompt = build_prompt(area, sources.material[area.name], cfg.personal)
+            prompt = build_prompt(area, sources.material[area.name], cfg)
             if prompt is None:
                 continue
             local = is_local(area)
