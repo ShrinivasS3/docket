@@ -13,8 +13,29 @@ markers.
 
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
 `idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
-`config check`, `index`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
+`config check`, `index`, `run record`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
 `inbox`.
+
+## docket run record
+
+    docket run record --run-id <id> --idea <docket_id> --metric <name> --value <v>
+        [--note "<text>"] [--project <name>] [--unattended]
+
+Appends one metric row to the repo's ledger, the first of
+`experiments/RESULTS.tsv`, `docs/RESULTS.tsv` and `RESULTS.tsv` that exists. With
+none, it creates `experiments/RESULTS.tsv` with the columns `date`, `run_id`,
+`idea_id`, `metric`, `value`, `note`, `commit`, `device`, `attended`. An existing
+header is never changed: cells are placed by column name (`idea` counts as
+`idea_id`), and a field with no column is named in a warning. An unknown idea id
+is refused. It records evidence and never writes a verdict.
+
+## docket capture
+
+    docket capture "<text>" [--project <Anchor>]
+
+Files the thought as `capture-K<NNNN>-<slug>.md` in the context vault, and
+appends a dated bullet to the Dashboard scratch block. On a machine with no
+Dashboard it writes the record and warns.
 
 ## docket init
 

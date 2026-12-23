@@ -43,6 +43,7 @@ NORTH_STAR = ("NORTH_STAR.md", "docs/NORTH_STAR.md")
 LEDGERS = ("experiments/RESULTS.tsv", "docs/RESULTS.tsv", "RESULTS.tsv")
 LEDGER_COLUMNS = ("run_id", "run", "idea_id", "idea", "metric", "value")
 LABEL_WIDTH = 16
+MIN_RUN_ID = 8
 RECENT_DAYS = 7
 RECENT_CATEGORIES = ("Findings", "Gotchas")
 _TOKEN = re.compile(r"[a-z0-9]+")
@@ -173,6 +174,19 @@ def active_idea(records: list[Record], pid: str, branch: str | None, width: int)
     return f"{_short_id(pick, pid)} — {_clip(pick.title, width)}{state}. {gate}{tail}."
 
 
+def _run_row(header: list[str], cells: list[str], width: int) -> str:
+    """`run_id idea metric=value`. Metric and value are never clipped: the run id
+    gives up room first."""
+    by_name = dict(zip(header, (c.strip() for c in cells), strict=False))
+    run_id = by_name.get("run_id") or by_name.get("run") or ""
+    idea = by_name.get("idea_id") or by_name.get("idea") or ""
+    result = f"{by_name.get('metric', '')}={by_name.get('value', '')}"
+    fixed = " ".join(part for part in (idea, result) if part)
+    if run_id:
+        run_id = _clip(run_id, max(MIN_RUN_ID, width - len(fixed) - 1))
+    return " ".join(part for part in (run_id, fixed) if part)
+
+
 def runs_line(repo: Path, width: int) -> str:
     for rel in LEDGERS:
         path = repo / rel
@@ -186,11 +200,15 @@ def runs_line(repo: Path, width: int) -> str:
         if len(rows) < 2:
             return "ledger empty"
         header = [h.strip().lower() for h in rows[0].split("\t")]
+        if {"metric", "value"} <= set(header):
+            return "; ".join(
+                _run_row(header, row.split("\t"), width) for row in rows[1:][-3:]
+            )
         cols = [i for i, h in enumerate(header) if h in LEDGER_COLUMNS] or list(
             range(min(4, len(header)))
         )
         shown = []
-        for row in rows[-3:]:
+        for row in rows[1:][-3:]:
             cells = row.split("\t")
             shown.append(
                 _clip(" ".join(cells[i].strip() for i in cols if i < len(cells)), width)
