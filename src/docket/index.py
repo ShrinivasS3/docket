@@ -19,9 +19,9 @@ import re
 import sqlite3
 import urllib.request
 from array import array
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from operator import mul
 from pathlib import Path
 
@@ -29,6 +29,7 @@ from docket.config import Config, DocketError
 
 HUBS = ("context", "personal")
 OLLAMA_URL = "http://localhost:11434/api/embed"
+RRF_K = 60
 BATCH = 16  # X0022/X0023: 16 GB machine
 CHUNK_WORDS = 300
 OVERLAP = 50
@@ -50,6 +51,7 @@ PREFIXES = {
 
 _OPTED_OUT = re.compile(r"^docket:\s*false\s*$", re.M)
 _TITLE = re.compile(r"^title:\s*(.+)$", re.M)
+_WORD = re.compile(r"[a-z0-9]+")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -66,7 +68,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5 (text);
 
 
 class IndexUnavailable(Exception):
-    """Semantic search cannot answer; recall falls back to stem search."""
+    """The index, or the vectors in it, cannot answer."""
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,14 @@ class FileHit:
     hub: str
     score: float
     chunk: str  # text of the file's best-scoring chunk
+
+
+@dataclass(frozen=True)
+class Result:
+    hits: list[FileHit]
+    stale: int  # notes changed since the index was built
+    mode: str  # "semantic", "hybrid" or "bm25"
+    fallback: str | None = None  # why the vectors were not used
 
 
 def index_path(cfg: Config) -> Path:
@@ -322,17 +332,66 @@ def stale_count(cfg: Config, known: dict[str, tuple[int, str]]) -> int:
     return stale + len(set(known) - seen)
 
 
-def search(cfg: Config, query: str) -> tuple[list[FileHit], int]:
-    """Every indexed file ranked by its best chunk's exact cosine to the query,
-    plus the number of stale notes."""
-    model = cfg.recall.embed_model
+def bm25_hits(db: sqlite3.Connection, query: str) -> list[FileHit]:
+    """Files holding any query word, ranked by their best chunk's FTS5 BM25."""
+    words = _WORD.findall(query.lower())
+    if not words:
+        return []
+    rows = db.execute(
+        "SELECT c.path, c.hub, c.text, -bm25(chunks_fts) FROM chunks_fts "
+        "JOIN chunks c ON c.id = chunks_fts.rowid WHERE chunks_fts MATCH ?",
+        (" OR ".join(f'"{word}"' for word in words),),
+    )
+    return _best_per_file(
+        (FileHit(Path(path), hub, score, text) for path, hub, text, score in rows)
+    )
+
+
+def _best_per_file(chunk_hits: Iterable[FileHit]) -> list[FileHit]:
+    best: dict[Path, FileHit] = {}
+    for hit in chunk_hits:
+        if hit.path not in best or hit.score > best[hit.path].score:
+            best[hit.path] = hit
+    return sorted(best.values(), key=lambda h: (-h.score, str(h.path)))
+
+
+def semantic_hits(model: str, query: str, rows: list[tuple]) -> list[FileHit]:
+    """Every file in `rows`, ranked by its best chunk's exact cosine."""
+    wanted = embed(model, [prefixes_for(model)[0] + query], QUERY_TIMEOUT)[0]
+
+    def scored() -> Iterator[FileHit]:
+        for path, hub, text, blob in rows:
+            vector = array("f", blob)
+            if len(vector) != len(wanted):
+                raise IndexUnavailable("vector size changed; rebuild the index")
+            yield FileHit(Path(path), hub, sum(map(mul, wanted, vector)), text)
+
+    return _best_per_file(scored())
+
+
+def fuse(
+    semantic: list[FileHit], lexical: list[FileHit], weight: float
+) -> list[FileHit]:
+    """Weighted reciprocal rank fusion:
+    weight * RRF(lexical) + (1 - weight) * RRF(semantic).
+    A file keeps the semantic ranking's chunk."""
+    score: dict[Path, float] = {}
+    for share, ranking in ((1 - weight, semantic), (weight, lexical)):
+        for rank, hit in enumerate(ranking, 1):
+            score[hit.path] = score.get(hit.path, 0.0) + share / (RRF_K + rank)
+    kept = {hit.path: hit for hit in (*lexical, *semantic)}
+    fused = [replace(hit, score=score[path]) for path, hit in kept.items()]
+    return sorted(fused, key=lambda h: (-h.score, str(h.path)))
+
+
+def search(cfg: Config, query: str) -> Result:
+    """Rank indexed files against the query: by embedding (mixed with BM25 when
+    [recall] lexical_weight is above 0), or by BM25 alone when the model or its
+    vectors cannot be used. Raises IndexUnavailable when there is no index."""
+    model, weight = cfg.recall.embed_model, cfg.recall.lexical_weight
     try:
         with closing(_connect_readonly(cfg)) as db:
             stored = db.execute("SELECT value FROM meta WHERE key = 'model'").fetchone()
-            if stored is None or stored[0] != model:
-                raise IndexUnavailable(
-                    f"index was not built with {model}; run `docket index`"
-                )
             known = {
                 path: (mtime, sha1)
                 for path, mtime, sha1 in db.execute(
@@ -342,19 +401,20 @@ def search(cfg: Config, query: str) -> tuple[list[FileHit], int]:
             rows = db.execute(
                 "SELECT path, hub, text, vector FROM chunks ORDER BY id"
             ).fetchall()
+            if not rows:
+                raise IndexUnavailable("semantic index is empty; run `docket index`")
+            try:
+                if stored is None or stored[0] != model:
+                    raise IndexUnavailable(
+                        f"index was not built with {model}; run `docket index`"
+                    )
+                hits = semantic_hits(model, query, rows)
+            except IndexUnavailable as exc:
+                mode, fallback, hits = "bm25", str(exc), bm25_hits(db, query)
+            else:
+                mode, fallback = "semantic", None
+                if weight > 0:
+                    mode, hits = "hybrid", fuse(hits, bm25_hits(db, query), weight)
     except sqlite3.Error as exc:
         raise IndexUnavailable(f"index unreadable ({exc}); run `docket index`") from exc
-    if not rows:
-        raise IndexUnavailable("semantic index is empty; run `docket index`")
-
-    wanted = embed(model, [prefixes_for(model)[0] + query], QUERY_TIMEOUT)[0]
-    best: dict[str, FileHit] = {}
-    for path, hub, text, blob in rows:
-        vector = array("f", blob)
-        if len(vector) != len(wanted):
-            raise IndexUnavailable("vector size changed; delete the index and rebuild")
-        score = sum(map(mul, wanted, vector))
-        if path not in best or score > best[path].score:
-            best[path] = FileHit(Path(path), hub, score, text)
-    ranked = sorted(best.values(), key=lambda h: (-h.score, str(h.path)))
-    return ranked, stale_count(cfg, known)
+    return Result(hits, stale_count(cfg, known), mode, fallback)

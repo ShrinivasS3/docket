@@ -43,6 +43,9 @@ target = "<DASHBOARD_TARGET>"  # mac: ~/Developer/MineHQ/Dashboard.md
 # Ollama model `docket index` and semantic `docket recall` embed with. Omitted
 # because the default is the live value. Changing it re-embeds everything.
 # embed_model = "embeddinggemma"
+# BM25 share of the semantic ranking, 0 to 1. 0 because every weight from 0.1 to
+# 0.5 scored below 0 on the 65-question eval.
+# lexical_weight = 0.0
 
 [recall.aliases]
 # short form = phrase. `docket recall` expands both ways on the note side, so a

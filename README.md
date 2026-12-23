@@ -66,7 +66,9 @@ It is meant for a Claude Code `SessionStart` hook: `docket brief $(basename $PWD
 personal vault. By default it is semantic: it ranks files by the exact cosine
 between the question and their best chunk, and prints the top `--k` (default 8)
 across both hubs with hub and score. It warns on stderr when the index is
-stale, and falls back to stem search when the index or Ollama is unavailable.
+stale. When Ollama or the vectors are unavailable it ranks by BM25 over the
+index, and with no index at all it falls back to stem search. `[recall]
+lexical_weight` (0 to 1) mixes BM25 ranks into the semantic ranking.
 `--json` prints either mode as JSON.
 
 `docket index` builds that index (`index.sqlite` beside the config file, the

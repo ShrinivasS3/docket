@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -106,7 +107,7 @@ def test_semantic_recall_warns_when_stale(vault, cli, ollama):
     assert code == 0 and "1 notes changed" in err and "New.md" not in out
 
 
-def test_recall_falls_back_without_index_or_ollama(vault, cli, ollama, monkeypatch):
+def test_recall_falls_back_to_stems_then_bm25(vault, cli, ollama, monkeypatch):
     _notes(vault)
     code, out, err = cli("recall", "ocean")
     assert code == 0 and "no semantic index" in err and "[personal] Sea.md:2" in out
@@ -117,10 +118,43 @@ def test_recall_falls_back_without_index_or_ollama(vault, cli, ollama, monkeypat
 
     monkeypatch.setattr(index, "embed", down)
     code, out, err = cli("recall", "ocean", "--json")
-    assert code == 0 and "falling back" in err
-    assert json.loads(out)["mode"] == "lexical"
+    assert code == 0 and "falling back to BM25" in err
+    data = json.loads(out)
+    assert data["mode"] == "bm25"
+    assert [h["path"] for h in data["hits"]] == ["Sea.md"]
     code, _, err = cli("index")
     assert code == 0  # nothing changed, so nothing to embed
     (vault.personal / "New.md").write_text("cat\n")
     code, _, err = cli("index")
     assert code == 2 and "index incomplete" in err
+
+
+def test_model_mismatch_uses_bm25(vault, cli, ollama):
+    _notes(vault)
+    cli("index")
+    vault.config.write_text(
+        vault.config.read_text() + '\n[recall]\nembed_model = "other"\n'
+    )
+    code, out, err = cli("recall", "rocket")
+    assert code == 0 and "not built with other" in err
+    assert out.startswith('top 1 file(s) for "rocket" (bm25)')
+
+
+def test_lexical_weight_mixes_bm25_ranks(vault, cli, ollama):
+    _notes(vault)
+    cli("index")
+    vault.config.write_text(
+        vault.config.read_text() + "\n[recall]\nlexical_weight = 0.5\n"
+    )
+    code, out, _ = cli("recall", "ocean", "--json")
+    data = json.loads(out)
+    assert data["mode"] == "hybrid" and data["hits"][0]["path"] == "Sea.md"
+
+
+def test_fuse_weight_endpoints():
+    def hits(*names):
+        return [index.FileHit(Path(n), "context", 0.0, n) for n in names]
+
+    semantic, lexical = hits("a", "b", "c"), hits("c", "b")
+    assert [h.chunk for h in index.fuse(semantic, lexical, 0)] == ["a", "b", "c"]
+    assert [h.chunk for h in index.fuse(semantic, lexical, 1)] == ["c", "b", "a"]

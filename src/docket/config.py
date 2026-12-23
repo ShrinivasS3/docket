@@ -29,11 +29,13 @@ class DashConfig:
 
 @dataclass(frozen=True)
 class RecallConfig:
-    """[recall]: the embedding model for semantic recall, and [recall.aliases]
-    (short form -> phrase), expanded both ways by lexical recall."""
+    """[recall]: the embedding model for semantic recall, the BM25 share of its
+    ranking, and [recall.aliases] (short form -> phrase), expanded both ways by
+    lexical recall."""
 
     aliases: tuple[tuple[str, str], ...] = ()
     embed_model: str = "embeddinggemma"
+    lexical_weight: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -204,7 +206,18 @@ def _recall_config(raw: dict) -> RecallConfig:
     model = raw.get("embed_model", RecallConfig.embed_model)
     if not isinstance(model, str) or not model.strip():
         raise DocketError("config [recall] embed_model must be a non-empty string")
-    return RecallConfig(aliases=tuple(aliases), embed_model=model.strip())
+    weight = raw.get("lexical_weight", RecallConfig.lexical_weight)
+    if (
+        isinstance(weight, bool)
+        or not isinstance(weight, int | float)
+        or not 0 <= weight <= 1
+    ):
+        raise DocketError("config [recall] lexical_weight must be between 0 and 1")
+    return RecallConfig(
+        aliases=tuple(aliases),
+        embed_model=model.strip(),
+        lexical_weight=float(weight),
+    )
 
 
 def _dash_config(raw: dict) -> DashConfig:

@@ -4,8 +4,10 @@ personal vault.
 The default is semantic: files are ranked by the exact cosine between the query
 embedding and their best chunk in the index `docket index` builds (see
 docket.index). The top `--k` files across both hubs print, each tagged with its
-hub and score. When the index or Ollama cannot answer, recall says why on
-stderr and falls back to the stem search that `--lexical` asks for directly.
+hub and score. With `[recall] lexical_weight` above 0, BM25 ranks are mixed in.
+When Ollama or the vectors cannot be used, recall says why on stderr and ranks
+by BM25 over the index. With no index at all it falls back to the stem search
+that `--lexical` asks for directly.
 
 Stem search matches stemmed terms (see docket.stem): every note that contains
 at least one query term is a hit, scored by how many distinct terms it
@@ -337,23 +339,25 @@ def _semantic(
     as_json: bool,
     warn: Callable[[str], None],
 ) -> str:
-    ranked, stale = index.search(cfg, query)
-    if stale:
-        warn(f"index is stale ({stale} notes changed); run `docket index`")
+    result = index.search(cfg, query)
+    if result.fallback:
+        warn(f"{result.fallback}; falling back to BM25 over the index")
+    if result.stale:
+        warn(f"index is stale ({result.stale} notes changed); run `docket index`")
     terms = [stem(t) for t in _tokens(query) if len(t) >= 2 and t not in STOP_WORDS]
     hits: list[tuple[dict, list[str]]] = []
-    for found in ranked:
+    for found in result.hits:
         if k is not None and len(hits) == k:
             break
         hit = _semantic_hit(cfg, found, terms, attended)
         if hit is not None:
             hits.append(hit)
     if as_json:
-        return _json(query, "semantic", [data for data, _ in hits])
+        return _json(query, result.mode, [data for data, _ in hits])
     scope = _scope_tag(attended)
     if not hits:
         return f'no hits for "{query}"{scope}'
-    lines = [f'top {len(hits)} file(s) for "{query}" (semantic){scope}']
+    lines = [f'top {len(hits)} file(s) for "{query}" ({result.mode}){scope}']
     for _, block in hits:
         lines.extend(block)
     marked = sum(1 for data, _ in hits if data.get("unattended"))
