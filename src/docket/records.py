@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from docket import frontmatter as fm
-from docket.config import Config, DocketError
+from docket.config import Config, DocketError, Refused
 from docket.fsio import read_text, write_text
-from docket.notes import Record, anchor_index
+from docket.notes import Record, anchor_index, load_records
 
 
 def one_line(value: str | None, flag: str, *, required: bool = True) -> str:
@@ -68,3 +73,56 @@ def read_input(path: str) -> str:
 
 def link_fields(category: str, project: str) -> dict:
     return {"categories": fm.wikilink(category), "type": fm.wikilink(project)}
+
+
+def origin_of(cfg: Config, path: Path, text: str) -> str:
+    """`context:<file>@blob:<hash>`, the hash being what `git hash-object` gives
+    for `text`. It needs no commit: `git log --find-object=<hash>` finds the
+    commit once the vault has one."""
+    data = text.encode("utf-8")
+    blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    return f"context:{path.relative_to(cfg.context).as_posix()}@blob:{blob}"
+
+
+@contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    """Hold an exclusive lock on a record. A writer replaces the file, so a lock
+    won on the old copy is dropped and taken again on the new one."""
+    while True:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            if os.fstat(fd).st_ino == os.stat(path).st_ino:
+                yield
+                return
+        finally:
+            os.close(fd)
+
+
+def transition(
+    cfg: Config,
+    docket_id: str,
+    category: str,
+    *,
+    before: str,
+    after: str,
+    updates: dict[str, str],
+) -> str:
+    """Move a record from status `before` to `after`, or refuse and change
+    nothing. Locked, so of two callers only one can make the same move."""
+    records, _ = load_records(cfg.context)
+    path = find_record(records, docket_id, category).path
+    with _locked(path):
+        records, _ = load_records(cfg.context)
+        record = find_record(records, docket_id, category)
+        if record.status != before:
+            raise Refused(
+                f"{record.docket_id} is {record.status or 'without a status'}, "
+                f"not {before}; nothing changed"
+            )
+        ensure_anchors(cfg, [after])
+        fm_text = fm.set_field(record.fm_text, "status", fm.wikilink(after))
+        for key, value in updates.items():
+            fm_text = fm.set_field(fm_text, key, value)
+        write_text(cfg, path, record.with_frontmatter(fm_text))
+    return f"{after.lower():<9}  {path.name}"

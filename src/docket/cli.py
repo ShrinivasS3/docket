@@ -145,6 +145,46 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--dry-run", action="store_true")
 
+    harnesses = ("local", "web", "cc")
+    unattended_help = "record attended: false — for scheduled and autonomous writers"
+
+    p = sub.add_parser("handoff", help="work passed between harnesses")
+    handoff_sub = p.add_subparsers(dest="handoff_command", required=True)
+    q = handoff_sub.add_parser("new", help="file an open handoff")
+    q.add_argument("--to", required=True, choices=harnesses)
+    q.add_argument("--from", dest="sender", required=True, choices=harnesses)
+    q.add_argument("--project", required=True, help="project anchor name")
+    q.add_argument("--title", required=True)
+    q.add_argument("--file", required=True, help="markdown body")
+    q.add_argument("--origin", help="a record id or file name, or any other ref")
+    q.add_argument("--harness", required=True)
+    q.add_argument("--model", required=True)
+    q.add_argument("--unattended", action="store_true", help=unattended_help)
+    q.add_argument("--dry-run", action="store_true")
+    q = handoff_sub.add_parser("take", help="claim an open handoff")
+    q.add_argument("id")
+    q.add_argument("--by", required=True, metavar="HARNESS/MODEL")
+    q = handoff_sub.add_parser("done", help="close a taken handoff")
+    q.add_argument("id")
+    q.add_argument("--result", required=True, help="commit, chat id or handoff id")
+
+    p = sub.add_parser("question", help="open questions")
+    question_sub = p.add_subparsers(dest="question_command", required=True)
+    q = question_sub.add_parser("new", help="file an open question")
+    q.add_argument("--project", required=True, help="project anchor name")
+    q.add_argument("--for", dest="audience", required=True, choices=("me", "claude"))
+    q.add_argument("--text", required=True)
+    q.add_argument("--unattended", action="store_true", help=unattended_help)
+    q.add_argument("--dry-run", action="store_true")
+    q = question_sub.add_parser("done", help="close an open question")
+    q.add_argument("id")
+    q.add_argument("--answer", required=True, help="a ref to the answer")
+
+    p = sub.add_parser("inbox", help="open handoffs and questions for one harness")
+    p.add_argument("--to", required=True, choices=harnesses)
+    p.add_argument("--project", metavar="ANCHOR")
+    p.add_argument("--json", action="store_true", help="print results as JSON")
+
     p = sub.add_parser("dash", help="regenerate the focus block in Dashboard.md")
     p.add_argument("--md", action="store_true", help="write into Dashboard.md")
     p.add_argument("--dry-run", action="store_true")
@@ -323,6 +363,52 @@ def dispatch(args: argparse.Namespace) -> int:
             )
         )
         return 0
+    if args.command == "handoff":
+        from docket.commands import handoff
+
+        if args.handoff_command == "take":
+            print(handoff.run_handoff_take(cfg, args.id, by=args.by))
+        elif args.handoff_command == "done":
+            print(handoff.run_handoff_done(cfg, args.id, result=args.result))
+        else:
+            print(
+                handoff.run_handoff_new(
+                    cfg,
+                    to=args.to,
+                    sender=args.sender,
+                    project=args.project,
+                    title=args.title,
+                    file=args.file,
+                    harness=args.harness,
+                    model=args.model,
+                    origin=args.origin,
+                    unattended=args.unattended,
+                    dry_run=args.dry_run,
+                )
+            )
+        return 0
+    if args.command == "question":
+        from docket.commands import question
+
+        if args.question_command == "done":
+            print(question.run_question_done(cfg, args.id, answer=args.answer))
+        else:
+            print(
+                question.run_question_new(
+                    cfg,
+                    project=args.project,
+                    audience=args.audience,
+                    text=args.text,
+                    unattended=args.unattended,
+                    dry_run=args.dry_run,
+                )
+            )
+        return 0
+    if args.command == "inbox":
+        from docket.commands.inbox import run_inbox
+
+        print(run_inbox(cfg, to=args.to, project=args.project, as_json=args.json))
+        return 0
     if args.command == "dash":
         from docket.commands.dash import run_dash
 
@@ -386,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
         return dispatch(args)
     except DocketError as exc:
         print(f"docket: {exc}", file=sys.stderr)
-        return 2
+        return exc.exit_code
 
 
 if __name__ == "__main__":  # pragma: no cover

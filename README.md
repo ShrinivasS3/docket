@@ -13,7 +13,8 @@ markers.
 
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
 `idea import`, `dash`, `list`, `check`, `identity`, `config check`, `index`,
-`thread new`, `chat save`.
+`thread new`, `chat save`, `handoff new|take|done`, `question new|done`,
+`inbox`.
 
 ## docket init
 
@@ -127,9 +128,27 @@ dirt says nothing about a record whose branch is not checked out. Never a FAIL.
 freely. `chat save` writes `chat-C<NNNN>-<slug>.md` from a file holding exactly
 `## Question`, `## Notes used`, `## Findings`, `## Decisions` and
 `## Open questions`, in that order. The first line under `## Question` becomes
-the title. With `--thread` it records `origin:` and adds the chat id to the
-thread's `chats:`. Both create any anchor they link to, and both reach `recall`
+the title. With `--thread` it adds the chat id to the thread's `chats:` and the
+harness to its `harnesses:`, and records
+`origin: context:<file>@blob:<hash>`, which `git log --find-object=<hash>`
+resolves to a commit. Both create any anchor they link to, and both reach `recall`
 after `docket index`.
+
+## Handoffs, questions and the inbox
+
+    docket handoff new --to local|web|cc --from local|web|cc --project <Anchor>
+                       --title <t> --file <body.md> [--origin <ref>]
+                       --harness <h> --model <m>
+    docket handoff take <H-id> --by <harness>/<model>
+    docket handoff done <H-id> --result <commit, chat id or handoff id>
+    docket question new --project <Anchor> --for me|claude --text <q>
+    docket question done <Q-id> --answer <ref>
+    docket inbox --to local|web|cc [--project <Anchor>] [--json]
+
+A handoff moves `Open` -> `Taken` -> `Done`. `take` is the claim: take it before
+you act, and if it exits 1, someone else has it. A refused move changes nothing.
+`inbox` lists the open handoffs addressed to one harness, oldest first, and for
+`--to web` also the open questions for Claude.
 
 ## docket idea new
 

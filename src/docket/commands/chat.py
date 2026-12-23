@@ -6,7 +6,6 @@ from __future__ import annotations
 import re
 
 from docket import frontmatter as fm
-from docket import gitinfo
 from docket import records as rec
 from docket.config import Config, DocketError
 from docket.fsio import write_text
@@ -67,26 +66,19 @@ def _title(question: list[str]) -> str:
     raise DocketError("## Question is empty: the chat takes its title from it")
 
 
-def _origin(cfg: Config, thread: Record) -> str:
-    """`context:<thread file>@<context HEAD>`, or "" when there is no HEAD."""
-    try:
-        head = gitinfo.run_git(cfg.context, "rev-parse", "--short", "HEAD").strip()
-    except DocketError:
-        return ""
-    return f"context:{thread.path.relative_to(cfg.context).as_posix()}@{head}"
-
-
-def _list_on_thread(
-    cfg: Config, thread: Record, chat_id: str, *, dry_run: bool
-) -> None:
-    """Append the chat id to the thread's `chats:`; the body is left alone."""
-    chats = thread.fields.get("chats") or []
-    if not isinstance(chats, list):
-        chats = [chats]
-    if chat_id in chats:
-        return
-    fm_text = fm.set_field(thread.fm_text, "chats", [*chats, chat_id])
-    write_text(cfg, thread.path, thread.with_frontmatter(fm_text), dry_run=dry_run)
+def _thread_text(thread: Record, chat_id: str, harness: str) -> str:
+    """The thread's text with the chat id and harness appended to its lists, each
+    once. The body is left alone."""
+    fm_text = thread.fm_text
+    for key, value in (("chats", chat_id), ("harnesses", harness)):
+        have = thread.fields.get(key) or []
+        if not isinstance(have, list):
+            have = [have]
+        if value and value not in have:
+            fm_text = fm.set_field(fm_text, key, [*have, value])
+    if fm_text == thread.fm_text:
+        return thread.text
+    return thread.with_frontmatter(fm_text)
 
 
 def run_chat_save(
@@ -119,21 +111,28 @@ def run_chat_save(
             and record.body.strip("\n") == body
         ):
             if parent is not None:
-                _list_on_thread(cfg, parent, record.docket_id or "", dry_run=dry_run)
+                saved_by = fm.get_field(record.fields, "harness") or ""
+                text = _thread_text(parent, record.docket_id or "", saved_by)
+                write_text(cfg, parent.path, text, dry_run=dry_run)
             return f"{prefix}unchanged  {record.path.name}: chat already saved"
 
     rec.ensure_anchors(cfg, [CATEGORY, project], dry_run=dry_run)
     docket_id = f"{ID_PREFIX}{next_number(records, ID_PREFIX):04d}"
+    origin = ""
+    if parent is not None:
+        thread_text = _thread_text(parent, docket_id, harness)
+        # Hashed as this command leaves it: that is the copy git will commit.
+        origin = rec.origin_of(cfg, parent.path, thread_text)
     fields = {
         **rec.link_fields(CATEGORY, project),
         "docket_id": docket_id,
         "title": title,
         "created": today(),
-        **rec.provenance(harness, model, _origin(cfg, parent) if parent else ""),
+        **rec.provenance(harness, model, origin),
         **cfg.identity.fields(unattended),
     }
     path = cfg.context / f"chat-{docket_id}-{slugify(title, 50)}.md"
     write_text(cfg, path, fm.render(fields) + "\n" + body + "\n", dry_run=dry_run)
     if parent is not None:
-        _list_on_thread(cfg, parent, docket_id, dry_run=dry_run)
+        write_text(cfg, parent.path, thread_text, dry_run=dry_run)
     return f"{prefix}created  {path.name}"

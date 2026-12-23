@@ -1,5 +1,7 @@
 """docket thread new and docket chat save, on synthetic notes."""
 
+import datetime as dt
+
 import pytest
 
 from docket import frontmatter as fm
@@ -84,22 +86,25 @@ def test_chat_on_thread_sets_origin_and_lists_id(vault, cli):
     git = Git(vault.context, vault.root)
     git("init", "-q")
     _thread(cli)
-    git.commit("seed", date=__import__("datetime").date(2026, 9, 1))
     thread = vault.context / "thread-T0001-launch-plan.md"
     thread.write_text(thread.read_text() + "\nhand-written line\n")
 
     assert _save(cli, _summary(vault), "--thread", "T0001")[0] == 0
     chat, body = _fields(vault.context / "chat-C0001-about-question.md")
-    head = gitinfo.run_git(vault.context, "rev-parse", "--short", "HEAD").strip()
-    assert chat["origin"] == f"context:{thread.name}@{head}"
+    blob = gitinfo.run_git(vault.context, "hash-object", thread.name).strip()
+    assert chat["origin"] == f"context:{thread.name}@blob:{blob}"
+    git.commit("later", date=dt.date(2026, 9, 1))  # the autocommit, afterwards
+    assert git("log", "--format=%s", f"--find-object={blob}").strip() == "later"
     assert (chat["harness"], chat["model"], chat["supersedes"]) == ("cc", "m1", "")
     assert "## Findings" in body
     fields, thread_body = _fields(thread)
     assert fields["chats"] == ["C0001"] and "hand-written line" in thread_body
+    assert fields["harnesses"] == ["cc"]
 
     assert "unchanged" in _save(cli, _summary(vault), "--thread", "T0001")[1]
     _save(cli, _summary(vault, findings="Other."), "--thread", "T0001")
-    assert _fields(thread)[0]["chats"] == ["C0001", "C0002"]
+    fields = _fields(thread)[0]
+    assert fields["chats"] == ["C0001", "C0002"] and fields["harnesses"] == ["cc"]
     assert cli("check")[0] == 0
 
 
