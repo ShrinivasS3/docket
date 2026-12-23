@@ -141,7 +141,8 @@ def _ideas(records: list[Record]) -> list[Record]:
     return [r for r in records if r.category == "Ideas"]
 
 
-def active_idea(records: list[Record], pid: str, branch: str | None, width: int) -> str:
+def pick_idea(records: list[Record], branch: str | None) -> Record | None:
+    """The branch's idea, else the In Progress one with the latest commit."""
     ideas = _ideas(records)
     pick = None
     if branch:
@@ -158,6 +159,11 @@ def active_idea(records: list[Record], pid: str, branch: str | None, width: int)
             reverse=True,
         )
         pick = in_progress[0] if in_progress else None
+    return pick
+
+
+def active_idea(records: list[Record], pid: str, branch: str | None, width: int) -> str:
+    pick = pick_idea(records, branch)
     if pick is None:
         return "none"
     gate_date = to_date(pick.fields.get("gate_date"))

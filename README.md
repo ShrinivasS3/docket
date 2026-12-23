@@ -14,7 +14,52 @@ markers.
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
 `idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
 `config check`, `index`, `run record`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
-`inbox`.
+`inbox`, `hq`.
+
+## docket hq
+
+    docket hq [--areas <path>] [--dry-run | --json]
+    docket hq --draft-areas
+
+Writes `HQ.html`, one self-contained read-only page showing every area you work
+on: its status, where you left off and where to begin. It reads git, both vaults
+and `areas.yaml`; it writes nothing in either vault, calls no model and loads
+nothing from the network.
+
+    [hq]
+    areas    = "<personal>/areas.yaml"      # default
+    schedule = "<personal>/schedule.yaml"   # default; optional, read only
+    output   = "<projects>/../hub/HQ.html"  # default
+
+`areas.yaml` is a list (or `areas:` list) of entries with `name`, `kind`
+(`research`, `course`, `work`, `hobby`) and `hub` (`lab`, `personal`), plus any
+of `repo` (name under the projects root, or a list), `anchor`, `notes` (globs in
+`.docketignore` syntax, or `"#tag"` in quotes), `folders` (relative to the
+directory holding the projects root) and `habit`. `--draft-areas` writes
+`hub/areas.draft.yaml` from your repos and context anchors for you to edit, and
+will not overwrite a draft you changed.
+
+An area's events are:
+
+- commits on any branch of its repos, except those with an `Attended: false`
+  trailer. `folders` count the same way, by commits that touch them
+- the `created` and `verdict_date` of records that link its anchor
+- for each matching personal note, the dates of the commits that changed it, its
+  `created` field, and the modification date of an uncommitted edit.
+  Autocommits count here because they are the only history of hand edits. A
+  commit touching more than 20 files is an import or restructure and counts for
+  nothing. Excluded notes (`docket: false`, `.docketignore`) never count
+
+| status | rule |
+|---|---|
+| hot | last event at most 7 days ago and 3 or more events in 14 days |
+| warm | last event 8 to 21 days ago, or within 7 days with 1 or 2 in 14 |
+| stalled | last event 22 to 60 days ago with an open gate, handoff or question |
+| cold | anything older, or 22 to 60 days with nothing open |
+
+"Where to begin" is the first of: an open handoff to `local`, an open question
+for you, the next unchecked `- [ ]` in `IMPLEMENTATION_PLAN.md`, the first open
+question of the latest chat.
 
 ## docket run record
 

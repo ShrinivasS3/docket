@@ -315,6 +315,19 @@ def build_parser() -> argparse.ArgumentParser:
         "the repo you are in, else the hub brief)",
     )
     g.add_argument("--hub", action="store_true", help="digest across all projects")
+
+    p = sub.add_parser(
+        "hq", help="write HQ.html: the status of every area, from files only"
+    )
+    p.add_argument("--areas", metavar="PATH", help="areas file, over [hq] areas")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--json", action="store_true", help="print JSON, write nothing")
+    g.add_argument(
+        "--draft-areas",
+        action="store_true",
+        help="write an areas draft under <projects>/../hub for you to edit",
+    )
+    p.add_argument("--dry-run", action="store_true")
     return parser
 
 
@@ -558,6 +571,19 @@ def dispatch(args: argparse.Namespace) -> int:
 
         name = None if args.hub else args.project or current_repo(cfg)
         print(run_brief(cfg, name) if name else run_hub_brief(cfg))
+        return 0
+    if args.command == "hq":
+        from docket.commands.hq import run_hq
+
+        print(
+            run_hq(
+                cfg,
+                areas=args.areas,
+                as_json=args.json,
+                draft=args.draft_areas,
+                dry_run=args.dry_run,
+            )
+        )
         return 0
     if args.command == "init":
         from docket.commands.init import run_init
