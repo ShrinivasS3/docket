@@ -71,11 +71,21 @@ index, and with no index at all it falls back to stem search. `[recall]
 lexical_weight` (0 to 1) mixes BM25 ranks into the semantic ranking.
 `--json` prints either mode as JSON.
 
+`--hub personal|context|both` picks the vaults. `--scope project --project
+<Anchor>` keeps that project's records, every project's gotchas and findings,
+and personal notes. `--scope isolated` keeps that project's records only.
+
+Two things keep a note out of the index and out of every `recall` search: a
+`docket: false` line in the note, or a pattern in a `.docketignore` at the top
+of either vault (globs, one per line; `dir/` matches a folder; no `!`). Run
+`docket index` afterwards to purge what was already indexed. `recall --full
+<id>`, `list` and `brief` are not filtered.
+
 `docket index` builds that index (`index.sqlite` beside the config file, the
 one write outside the three roots). It embeds only new or changed chunks with
 `[recall] embed_model` (default `embeddinggemma`, via a local Ollama). It skips
 empty anchors, README, hidden directories, `Templates/`, `Attachments/`, files
-over 300 KB and notes marked `docket: false`.
+over 300 KB and the private notes above.
 
 `--lexical` runs the stem search. Terms are stemmed (aggregation matches aggregate) and every
 note containing at least one term is a hit, ranked by how many terms it

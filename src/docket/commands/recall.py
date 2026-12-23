@@ -31,6 +31,11 @@ each. CAP bounds rendered lines as a backstop, never hits. Whenever a tier
 is cut, a count line says how many were shown, so the result is never
 silent. `--all` lifts both caps, and `--k` for semantic results.
 
+Every search path drops notes covered by a hub's .docketignore or marked
+`docket: false`. `--hub` picks the hubs. `--scope project` keeps the named
+project's records, every project's gotchas and findings, and personal notes;
+`--scope isolated` keeps that project's records and nothing else.
+
 This module has no write path: it imports no write helper and the index is
 opened read-only. tests/test_recall.py asserts both. It never reads stdin.
 """
@@ -50,9 +55,12 @@ from docket.config import Config, DocketError
 from docket.notes import (
     Record,
     attended_flag,
+    ignore_patterns,
+    ignored,
     iter_markdown,
     load_records,
     matches_attended,
+    opted_out,
 )
 from docket.stem import stem
 
@@ -91,7 +99,47 @@ STOP_WORDS = frozenset(
 _TOKEN = re.compile(r"[a-z0-9]+")
 
 
+HUB_CHOICES = ("personal", "context", "both")
+SCOPE_CHOICES = ("all", "project", "isolated")
+CROSS_PROJECT = frozenset(["Gotchas", "Findings"])  # knowledge meant to travel
+
 Alias = tuple[str, frozenset[str]]  # (short stem, phrase stems)
+
+
+@dataclass(frozen=True)
+class Filter:
+    hub: str = "both"
+    scope: str = "all"
+    project: str = ""
+
+    def searches(self, hub: str) -> bool:
+        # A personal note belongs to no project, so isolation cannot vouch for it.
+        if hub == "personal" and self.scope == "isolated":
+            return False
+        return self.hub in ("both", hub)
+
+    def admits(self, record: Record | None) -> bool:
+        """Whether a context note is in scope. A note that is not a record has
+        no project, so it is only in scope "all"."""
+        if self.scope == "all":
+            return True
+        if record is None:
+            return False
+        if (record.project or "").lower() == self.project.lower():
+            return True
+        return self.scope == "project" and record.category in CROSS_PROJECT
+
+    def tag(self) -> str:
+        parts = []
+        if self.scope != "all":
+            parts.append(f"{self.scope} scope: {self.project}")
+        if self.hub != "both":
+            parts.append(f"{self.hub} hub only")
+        return f" [{'; '.join(parts)}]" if parts else ""
+
+
+def _hidden(path: Path, root: Path, text: str, patterns: tuple[str, ...]) -> bool:
+    return ignored(path, root, patterns) or opted_out(text)
 
 
 @dataclass(frozen=True)
@@ -221,9 +269,15 @@ def _best_line(terms: list[str], lines: list[str], aliases: list[Alias]) -> int 
 
 
 def _personal_hit(
-    path: Path, root: Path, terms: list[str], aliases: list[Alias]
+    path: Path,
+    root: Path,
+    terms: list[str],
+    aliases: list[Alias],
+    patterns: tuple[str, ...],
 ) -> Hit | None:
     text = path.read_text(encoding="utf-8", errors="replace")
+    if _hidden(path, root, text, patterns):
+        return None
     present = _expand(_stems(path.stem + "\n" + text), aliases)
     score = sum(1 for t in terms if t in present)
     if score == 0:
@@ -280,6 +334,26 @@ def _scope_tag(attended: bool | None) -> str:
     )
 
 
+def _check_filter(cfg: Config, where: Filter) -> None:
+    if where.hub not in HUB_CHOICES or where.scope not in SCOPE_CHOICES:
+        raise DocketError("unknown --hub or --scope value")
+    if where.scope == "all":
+        if where.project:
+            raise DocketError("--project needs --scope project or isolated")
+        return
+    if not where.project:
+        raise DocketError(f"--scope {where.scope} needs --project <Anchor>")
+    if where.scope == "isolated" and where.hub == "personal":
+        raise DocketError("--scope isolated searches no personal notes")
+    wanted = where.project.lower()
+    records, _ = load_records(cfg.context)
+    if (
+        not any((r.project or "").lower() == wanted for r in records)
+        and not (cfg.context / f"{where.project}.md").is_file()
+    ):
+        raise DocketError(f"no project anchor named {where.project}")
+
+
 def _context_record(path: Path, text: str) -> Record | None:
     try:
         fm_text, body = fm.split(text)
@@ -291,15 +365,27 @@ def _context_record(path: Path, text: str) -> Record | None:
 
 
 def _semantic_hit(
-    cfg: Config, found: index.FileHit, terms: list[str], attended: bool | None
+    cfg: Config,
+    found: index.FileHit,
+    terms: list[str],
+    attended: bool | None,
+    where_in: Filter,
+    patterns: dict[str, tuple[str, ...]],
 ) -> tuple[dict, list[str]] | None:
-    """(json form, rendered lines) for one ranked file, or None when it is gone
-    or the attendance filter drops it."""
+    """(json form, rendered lines) for one ranked file, or None when it is gone,
+    private or filtered out. The file is re-read here, so a note made private
+    after the last `docket index` is already hidden."""
+    if not where_in.searches(found.hub):
+        return None
     root = cfg.roots[found.hub]
     if not found.path.is_file() or not found.path.is_relative_to(root):
         return None
     text = found.path.read_text(encoding="utf-8", errors="replace")
+    if _hidden(found.path, root, text, patterns[found.hub]):
+        return None
     record = _context_record(found.path, text) if found.hub == "context" else None
+    if found.hub == "context" and not where_in.admits(record):
+        return None
     if attended is not None and (
         record is None or not matches_attended(record, attended)
     ):
@@ -336,6 +422,7 @@ def _semantic(
     *,
     k: int | None,
     attended: bool | None,
+    where: Filter,
     as_json: bool,
     warn: Callable[[str], None],
 ) -> str:
@@ -345,16 +432,21 @@ def _semantic(
     if result.stale:
         warn(f"index is stale ({result.stale} notes changed); run `docket index`")
     terms = [stem(t) for t in _tokens(query) if len(t) >= 2 and t not in STOP_WORDS]
+    patterns = {
+        hub: ignore_patterns(root)
+        for hub, root in cfg.roots.items()
+        if hub in index.HUBS
+    }
     hits: list[tuple[dict, list[str]]] = []
     for found in result.hits:
         if k is not None and len(hits) == k:
             break
-        hit = _semantic_hit(cfg, found, terms, attended)
+        hit = _semantic_hit(cfg, found, terms, attended, where, patterns)
         if hit is not None:
             hits.append(hit)
     if as_json:
         return _json(query, result.mode, [data for data, _ in hits])
-    scope = _scope_tag(attended)
+    scope = where.tag() + _scope_tag(attended)
     if not hits:
         return f'no hits for "{query}"{scope}'
     lines = [f'top {len(hits)} file(s) for "{query}" ({result.mode}){scope}']
@@ -370,12 +462,21 @@ def _json(query: str, mode: str, hits: list[dict]) -> str:
     return json.dumps({"query": query, "mode": mode, "hits": hits}, indent=2)
 
 
-def find_hits(cfg: Config, terms: list[str], attended: bool | None = None) -> list[Hit]:
+def find_hits(
+    cfg: Config,
+    terms: list[str],
+    attended: bool | None = None,
+    where: Filter | None = None,
+) -> list[Hit]:
+    where = where or Filter()
     aliases = _aliases(cfg)
     hits: list[Hit] = []
     records, _ = load_records(cfg.context)
-    for record in records:
-        if not matches_attended(record, attended):
+    hidden = ignore_patterns(cfg.context)
+    for record in records if where.searches("context") else []:
+        if not matches_attended(record, attended) or not where.admits(record):
+            continue
+        if _hidden(record.path, cfg.context, record.text, hidden):
             continue
         hit = _record_hit(record, cfg.context, terms, aliases)
         if hit is not None:
@@ -384,9 +485,16 @@ def find_hits(cfg: Config, terms: list[str], attended: bool | None = None) -> li
     # An attendance filter is a question only a docket record can answer, so the
     # personal tier drops out entirely rather than returning notes the filter
     # never actually tested.
-    if attended is None and personal is not None and personal.is_dir():
+    if (
+        attended is None
+        and where.searches("personal")
+        and personal is not None
+        and personal.is_dir()
+    ):
+        hidden = ignore_patterns(personal)
         for path in iter_markdown(personal):
-            hit = _personal_hit(path, personal, terms, [])  # literal stems only
+            # literal stems only
+            hit = _personal_hit(path, personal, terms, [], hidden)
             if hit is not None:
                 hits.append(hit)
     hits.sort(key=lambda h: (-h.score, h.root, h.key))
@@ -399,14 +507,15 @@ def _lexical(
     *,
     show_all: bool,
     attended: bool | None,
+    where: Filter,
     as_json: bool,
     cap: int,
 ) -> str:
     terms = query_terms(query)
-    hits = find_hits(cfg, terms, attended)
+    hits = find_hits(cfg, terms, attended, where)
     if as_json:
         return _json(query, "lexical", [hit.data for hit in hits])
-    scope = _scope_tag(attended)
+    scope = where.tag() + _scope_tag(attended)
     if not hits:
         return f'no hits for "{query}"{scope}'
     context = [hit for hit in hits if hit.root == "context"]
@@ -460,8 +569,14 @@ def run_recall(
     lexical: bool = False,
     k: int = TOP_K,
     as_json: bool = False,
+    hub: str = "both",
+    scope: str = "all",
+    project: str | None = None,
 ) -> str:
+    where = Filter(hub, scope, (project or "").strip())
     if full:
+        if where != Filter():
+            raise DocketError("--hub, --scope and --project do not apply to --full")
         if as_json:
             raise DocketError("--json does not apply to --full")
         return _full_record(cfg, full)
@@ -469,6 +584,7 @@ def run_recall(
         raise DocketError("recall needs a query, or --full <id>")
     if k < 1:
         raise DocketError("--k must be at least 1")
+    _check_filter(cfg, where)
     if not lexical:
         try:
             return _semantic(
@@ -476,6 +592,7 @@ def run_recall(
                 query,
                 k=None if show_all else k,
                 attended=attended,
+                where=where,
                 as_json=as_json,
                 warn=_warn,
             )
@@ -486,6 +603,7 @@ def run_recall(
         query,
         show_all=show_all,
         attended=attended,
+        where=where,
         as_json=as_json,
         cap=cap,
     )

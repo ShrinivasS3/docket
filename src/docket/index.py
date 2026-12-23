@@ -26,6 +26,7 @@ from operator import mul
 from pathlib import Path
 
 from docket.config import Config, DocketError
+from docket.notes import ignore_patterns, ignored, opted_out
 
 HUBS = ("context", "personal")
 OLLAMA_URL = "http://localhost:11434/api/embed"
@@ -49,7 +50,6 @@ PREFIXES = {
     "nomic-embed-text": ("search_query: ", "search_document: "),
 }
 
-_OPTED_OUT = re.compile(r"^docket:\s*false\s*$", re.M)
 _TITLE = re.compile(r"^title:\s*(.+)$", re.M)
 _WORD = re.compile(r"[a-z0-9]+")
 
@@ -106,13 +106,15 @@ def prefixes_for(model: str) -> tuple[str, str]:
 
 
 def corpus(cfg: Config) -> Iterator[Note]:
-    """Every indexable note in both hubs. Empty files are vault anchors."""
+    """Every indexable note in both hubs. Empty files are vault anchors; notes
+    covered by .docketignore or marked `docket: false` are never yielded."""
     if not cfg.context.is_dir():
         raise DocketError(f"context vault not found: {cfg.context}")
     for hub in HUBS:
         root = cfg.roots.get(hub)
         if root is None or not root.is_dir():
             continue
+        patterns = ignore_patterns(root)
         for folder, dirs, files in os.walk(root):
             dirs[:] = sorted(
                 d for d in dirs if d not in EXCLUDE_DIRS and not d.startswith(".")
@@ -123,12 +125,17 @@ def corpus(cfg: Config) -> Iterator[Note]:
                 if name == "README.md":
                     continue
                 path = Path(folder) / name
+                if ignored(path, root, patterns):
+                    continue
                 try:
                     info = path.stat()
+                    if not 0 < info.st_size <= MAX_BYTES:
+                        continue
+                    if opted_out(_read(path)[0]):
+                        continue
                 except OSError:  # dangling symlink
                     continue
-                if 0 < info.st_size <= MAX_BYTES:
-                    yield Note(path, hub, info.st_mtime_ns)
+                yield Note(path, hub, info.st_mtime_ns)
 
 
 def _read(path: Path) -> tuple[str, str]:
@@ -140,8 +147,6 @@ def _read(path: Path) -> tuple[str, str]:
 def chunk_note(path: Path, raw: str) -> list[str]:
     """The note's chunks: title, file name and body in overlapping word windows."""
     raw = raw.replace("\r\n", "\n")
-    if _OPTED_OUT.search(raw):
-        return []
     title, body = "", raw
     if raw.startswith("---") and (end := raw.find("\n---", 3)) != -1:
         found = _TITLE.search(raw[3:end])
@@ -210,6 +215,8 @@ def build_index(cfg: Config) -> str:
     doc_prefix = prefixes_for(model)[1]
 
     with closing(sqlite3.connect(target)) as db:
+        # A note that becomes private must not linger in freed pages.
+        db.execute("PRAGMA secure_delete = ON")
         db.executescript(SCHEMA)
         stored = db.execute("SELECT value FROM meta WHERE key = 'model'").fetchone()
         if stored is None or stored[0] != model:
@@ -295,6 +302,13 @@ def build_index(cfg: Config) -> str:
             flush()
         except IndexUnavailable as exc:
             raise DocketError(f"index incomplete: {exc}") from exc
+        finally:
+            if gone or changed:  # purge deleted text from the FTS segments
+                with db:
+                    db.execute(
+                        "INSERT INTO chunks_fts (chunks_fts) VALUES ('optimize')"
+                    )
+                db.execute("VACUUM")
         files, total = db.execute(
             "SELECT (SELECT count(*) FROM files), (SELECT count(*) FROM chunks)"
         ).fetchone()

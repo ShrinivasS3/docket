@@ -55,6 +55,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--k", type=int, default=8, help="files a semantic recall shows (default 8)"
     )
     p.add_argument("--json", action="store_true", help="print results as JSON")
+    p.add_argument("--hub", choices=("personal", "context", "both"), default="both")
+    p.add_argument(
+        "--scope",
+        choices=("all", "project", "isolated"),
+        default="all",
+        help="project: its records, all gotchas and findings, personal notes; "
+        "isolated: its records only",
+    )
+    p.add_argument("--project", metavar="ANCHOR", help="project for --scope")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--attended", action="store_true", help="only records a human wrote")
     g.add_argument(
@@ -213,6 +222,9 @@ def dispatch(args: argparse.Namespace) -> int:
                 lexical=args.lexical,
                 k=args.k,
                 as_json=args.json,
+                hub=args.hub,
+                scope=args.scope,
+                project=args.project,
             )
         )
         return 0
