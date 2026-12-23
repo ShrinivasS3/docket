@@ -519,7 +519,7 @@ def test_hand_set_status_survives_a_rerun(vault, here, cli):
     )
     here("merge", "-q", "--ff-only", "experiments/fresh-one")
     code, out, _ = new(
-        cli, "--branch", "experiments/fresh-one", "--gate", "a sharper gate"
+        cli, "--branch", "experiments/fresh-one", "--gate", "a sharper gate", "--update"
     )
     assert code == 0, out
     fields, body = fm.load(path.read_text())
@@ -622,3 +622,54 @@ def test_hand_written_sub_bullets_are_not_eaten_by_a_promotion(vault, here, cli)
     assert code == 0, out
     assert scratch_lines(vault)[-2:] == ["  - my own note", "  - and another"]
     assert len(scratch_lines(vault)) == 5
+
+
+# --- X0069: a second idea on one branch lands on the first one's record
+
+
+def test_x0069_gate_is_not_replaced_without_update(vault, here, cli):
+    args = ("--branch", "experiments/fresh-one")
+    new(cli, *args, "--gate", GATE)
+    before = snapshot(vault.context, vault.personal)
+    code, _, err = new(cli, *args, "--gate", "another result")
+    assert code == 1 and "--update" in err and GATE in err
+    assert snapshot(vault.context, vault.personal) == before
+    assert new(cli, *args, "--gate", GATE)[0] == 0  # the same gate is no change
+    assert new(cli, *args, "--gate", "another result", "--update")[0] == 0
+    path = next(vault.context.glob("idea-*.md"))
+    assert fm.load(path.read_text())[0]["gate"] == "another result"
+
+
+@pytest.mark.parametrize("update", [(), ("--update",)])
+def test_x0069_record_is_never_its_own_parent(vault, here, cli, update):
+    args = ("--branch", "experiments/fresh-one", "--gate", GATE)
+    for _ in ("on a new record", "on an existing one"):
+        before = snapshot(vault.context)
+        code, _, err = new(cli, *args, "--parent", "testproj-0001", *update)
+        assert code == 1 and "itself" in err
+        assert snapshot(vault.context) == before
+        new(cli, *args)
+
+
+def test_summary_is_written_added_and_guarded(vault, here, cli):
+    args = ("--branch", "experiments/fresh-one")
+    new(cli, *args, "--gate", GATE)
+    path = next(vault.context.glob("idea-*.md"))
+    path.write_text(path.read_text() + "\nhand-written notes\n")
+
+    assert new(cli, *args, "--summary", "First version.")[0] == 0  # added
+    assert "## Summary\n\nFirst version.\n" in path.read_text()
+    before = path.read_bytes()
+    assert "unchanged" in new(cli, *args, "--summary", "First version.")[1]
+    assert new(cli, *args, "--summary", "Second.")[0] == 1
+    assert path.read_bytes() == before
+
+    path.write_text(path.read_text() + "\n## Later\n\nkept\n")
+    assert new(cli, *args, "--summary", "Second.", "--update")[0] == 0
+    text = path.read_text()
+    assert "## Summary\n\nSecond.\n\n## Later\n\nkept\n" in text
+    assert "First version." not in text and "hand-written notes" in text
+
+    new(cli, "--branch", "experiments/x", "--gate", GATE, "--summary", "At birth.")
+    other = next(vault.context.glob("idea-*-x.md"))
+    assert "# X\n\n## Summary\n\nAt birth.\n" in other.read_text()

@@ -106,6 +106,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--kind", choices=KIND_CHOICES)
     q.add_argument(
+        "--summary", help="2-3 sentences, written as the record's ## Summary"
+    )
+    q.add_argument(
+        "--update",
+        action="store_true",
+        help="allow replacing the gate or summary the branch's record already has",
+    )
+    q.add_argument(
         "--unattended",
         action="store_true",
         help="record attended: false — for scheduled and autonomous writers",
@@ -320,6 +328,8 @@ def dispatch(args: argparse.Namespace) -> int:
                     inherits=args.inherits,
                     from_scratch=args.from_scratch,
                     kind=args.kind,
+                    summary=args.summary,
+                    update=args.update,
                     unattended=args.unattended,
                     dry_run=args.dry_run,
                 )

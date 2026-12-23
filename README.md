@@ -147,14 +147,15 @@ after `docket index`.
 
 A handoff moves `Open` -> `Taken` -> `Done`. `take` is the claim: take it before
 you act, and if it exits 1, someone else has it. A refused move changes nothing.
-`inbox` lists the open handoffs addressed to one harness, oldest first, and for
-`--to web` also the open questions for Claude.
+`inbox` lists the open handoffs addressed to one harness, oldest first, then open
+questions: those for Claude under `--to web`, those for you under `--to local`.
 
 ## docket idea new
 
     docket idea new [--branch <b>] [--gate <text>] [--decide-by <date>]
                     [--parent <id>] [--inherits <G0004[,G0007]>]
                     [--from-scratch <line>] [--kind exploratory|scaffold]
+                    [--summary <2-3 sentences>] [--update]
 
 Files one idea against the branch it lives on, run from inside the repo. The
 branch list is already a lab notebook — thirty-nine branches in four deliberate
@@ -211,6 +212,12 @@ vault already uses, and **is idempotent by `docket_id`**: a second run finds the
 record by its branch and edits it rather than adding one. Only the fields you
 supplied that run move, and the device that first wrote a record keeps the
 credit.
+
+`--summary` writes a `## Summary` section, which gives `recall` more than the
+title to match. Records are keyed by branch, so a second idea on one branch
+reaches the first one's record. A re-run therefore refuses to replace a gate or
+summary that is already there unless you pass `--update`, and never accepts a
+record as its own `--parent`.
 
 **`idea new` files an idea; it does not adjudicate one.** A new record is
 `[[In Progress]]` because that is what filing one means, and on a re-run

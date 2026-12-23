@@ -101,7 +101,7 @@ def test_inbox_lists_exactly_the_open_handoffs_addressed_there(vault, cli):
             "--text", f"why {audience}?")  # fmt: skip
     before = snapshot(vault.context)
     assert _inbox(cli) == ["H0001", "H0003"]
-    assert _inbox(cli, "local") == ["H0002"]
+    assert _inbox(cli, "local") == ["H0002", "Q0002"]
     assert _inbox(cli, "web") == ["H0004", "Q0001"]
     assert _inbox(cli, "cc", "--project", "OtherProj") == []
     assert snapshot(vault.context) == before

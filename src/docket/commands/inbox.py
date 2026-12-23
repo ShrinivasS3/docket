@@ -14,12 +14,11 @@ def _waiting(record: Record, to: str) -> bool:
         return False
     if record.category == "Handoffs":
         return fm.get_field(record.fields, "to") == to
-    # The web chat is where Claude is asked things.
-    return (
-        record.category == "Questions"
-        and to == "web"
-        and fm.get_field(record.fields, "for") == "claude"
-    )
+    # Claude is asked in the web chat; the user reads the local inbox.
+    return record.category == "Questions" and fm.get_field(record.fields, "for") == {
+        "web": "claude",
+        "local": "me",
+    }.get(to)
 
 
 def _age(record: Record) -> tuple[str, str]:
