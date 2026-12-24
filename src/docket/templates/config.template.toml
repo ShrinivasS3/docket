@@ -67,6 +67,15 @@ jepa = "joint-embedding predictive architecture"
 # max_blocking  = 5
 # max_idle      = 5
 
+# `docket hq`: where it reads areas and the schedule, and where it writes the
+# page. The values shown are the defaults.
+# [hq]
+# areas    = "<PERSONAL>/areas.yaml"
+# schedule = "<PERSONAL>/schedule.yaml"
+# output   = "<PROJECTS>/../hub/HQ.html"
+# lab_model   = "<OPENROUTER-MODEL>"   # no default: unset means no lab summaries
+# local_model = "gemma4:12b-mlx"
+
 [identity]
 # Stamped onto every record docket writes, and onto the commit trailers its
 # launchd agents emit: which machine role wrote it, and whether a human was at

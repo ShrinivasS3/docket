@@ -141,7 +141,8 @@ def _ideas(records: list[Record]) -> list[Record]:
     return [r for r in records if r.category == "Ideas"]
 
 
-def active_idea(records: list[Record], pid: str, branch: str | None, width: int) -> str:
+def pick_idea(records: list[Record], branch: str | None) -> Record | None:
+    """The branch's idea, else the In Progress one with the latest commit."""
     ideas = _ideas(records)
     pick = None
     if branch:
@@ -158,6 +159,11 @@ def active_idea(records: list[Record], pid: str, branch: str | None, width: int)
             reverse=True,
         )
         pick = in_progress[0] if in_progress else None
+    return pick
+
+
+def active_idea(records: list[Record], pid: str, branch: str | None, width: int) -> str:
+    pick = pick_idea(records, branch)
     if pick is None:
         return "none"
     gate_date = to_date(pick.fields.get("gate_date"))
@@ -331,7 +337,10 @@ def _section(label: str, total: int, items: list[str]) -> list[str]:
     return [f"{label}: {total}", *(f"  {item}" for item in items)]
 
 
-def _render_hub(records: list[Record], now: dt.date, title_w: int) -> str:
+def waiting_hub(
+    records: list[Record], now: dt.date
+) -> tuple[list[Record], list[Record], list[tuple[int, Record]]]:
+    """(open handoffs, open questions for me, (days, record) of overdue gates)."""
     handoffs = _waiting(records, "Handoffs")
     questions = [
         r for r in _waiting(records, "Questions")
@@ -341,6 +350,11 @@ def _render_hub(records: list[Record], now: dt.date, title_w: int) -> str:
         ((days, r) for r in records if (days := overdue_gate(r, now)) is not None),
         key=lambda item: (-item[0], item[1].docket_id or ""),
     )
+    return handoffs, questions, overdue
+
+
+def _render_hub(records: list[Record], now: dt.date, title_w: int) -> str:
+    handoffs, questions, overdue = waiting_hub(records, now)
     recent = sorted(
         (
             r

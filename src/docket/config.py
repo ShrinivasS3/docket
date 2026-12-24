@@ -47,6 +47,18 @@ class RecallConfig:
 
 
 @dataclass(frozen=True)
+class HqConfig:
+    """[hq]: the two files `docket hq` reads, the page it writes and the models
+    that summarise. None means the default, which hq derives from the roots."""
+
+    areas: Path | None = None
+    schedule: Path | None = None
+    output: Path | None = None
+    lab_model: str = ""
+    local_model: str = ""
+
+
+@dataclass(frozen=True)
 class IdentityConfig:
     """[identity]: which machine role wrote a record, and whether a human was there.
 
@@ -98,6 +110,7 @@ class Config:
     dash: DashConfig = DashConfig()
     recall: RecallConfig = RecallConfig()
     identity: IdentityConfig = IdentityConfig()
+    hq: HqConfig = HqConfig()
 
     @property
     def projects(self) -> Path:
@@ -175,7 +188,25 @@ def load_config(explicit: str | Path | None = None) -> Config:
         dash=_dash_config(data.get("dash") or {}),
         recall=_recall_config(data.get("recall") or {}),
         identity=_identity_config(data.get("identity")),
+        hq=_hq_config(data.get("hq") or {}),
     )
+
+
+def _hq_config(raw: dict) -> HqConfig:
+    values = {}
+    for key in ("areas", "schedule", "output"):
+        value = raw.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            raise DocketError(f"config [hq] {key} must be a path")
+        values[key] = Path(value).expanduser()
+    for key in ("lab_model", "local_model"):
+        value = raw.get(key, "")
+        if not isinstance(value, str):
+            raise DocketError(f"config [hq] {key} must be a model name")
+        values[key] = value.strip()
+    return HqConfig(**values)
 
 
 def _identity_config(raw: dict | None) -> IdentityConfig:

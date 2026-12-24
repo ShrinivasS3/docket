@@ -14,7 +14,112 @@ markers.
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
 `idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
 `config check`, `index`, `run record`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
-`inbox`.
+`inbox`, `hq`.
+
+## docket hq
+
+    docket hq [--areas <path>] [--summaries] [--dry-run | --json]
+    docket hq --draft-areas
+
+Writes `HQ.html`, one self-contained read-only page showing every area you work
+on: its status, where you left off and where to begin. It reads git, both vaults
+and `areas.yaml`; it writes nothing in either vault, and the page loads nothing
+from the network. It calls a model only with `--summaries`.
+
+    [hq]
+    areas    = "<personal>/areas.yaml"      # default
+    schedule = "<personal>/schedule.yaml"   # default; optional, read only
+    output   = "<projects>/../hub/HQ.html"  # default
+
+`areas.yaml` is a list (or `areas:` list) of entries with `name`, `kind`
+(`research`, `course`, `work`, `hobby`) and `hub` (`lab`, `personal`), plus any
+of `repo` (name under the projects root, or a list), `anchor`, `notes` (globs in
+`.docketignore` syntax, or `"#tag"` in quotes), `folders` (relative to the
+directory holding the projects root) and `habit`. `--draft-areas` writes
+`hub/areas.draft.yaml` from your repos and context anchors for you to edit, and
+will not overwrite a draft you changed.
+
+An area's events are:
+
+- commits on any branch of its repos, except those with an `Attended: false`
+  trailer. `folders` count the same way, by commits that touch them
+- the `created` and `verdict_date` of records that link its anchor
+- for each matching personal note, the dates of the commits that changed it, its
+  `created`, `date` and `updated` fields (not future ones), and the modification
+  date of an uncommitted edit.
+  Autocommits count here because they are the only history of hand edits. A
+  commit touching more than 20 files is an import or restructure and counts for
+  nothing. Excluded notes (`docket: false`, `.docketignore`) never count
+
+| status | rule |
+|---|---|
+| hot | last event at most 7 days ago and 3 or more events in 14 days |
+| warm | last event 8 to 21 days ago, or within 7 days with 1 or 2 in 14 |
+| stalled | last event 22 to 60 days ago with an open gate, handoff or question |
+| cold | anything older, or 22 to 60 days with nothing open |
+
+"Where to begin" is the first of: an open handoff to `local`, an open question
+for you, the next unchecked `- [ ]` in `IMPLEMENTATION_PLAN.md`, the first open
+question of the latest chat. With none of these it is the active idea's gate.
+
+The rest of the page is dated. A week is Monday to Sunday.
+
+- **Waiting on you**: the open handoffs, questions for you and overdue gates
+  that `brief --hub` counts
+- **Today and this week**: habits due, unchecked PI actions, and pending
+  deadlines of this week or already missed
+- **Upcoming**: deadlines, term start and exams after this week, up to 30 days
+
+`schedule.yaml` is optional:
+
+    term:
+      start: 2027-01-11
+      exams: [{start: 2027-03-01, end: 2027-03-06}]
+    habits:
+      - area: Running        # an area name
+        every: week          # week | month
+        weeks: [1, 3]        # optional: weeks of the month
+        day: saturday
+        slot: morning        # free text
+        done_when: note      # event | commit | record | note | {note: <pattern>}
+    pi_meeting:
+      actions_heading: Actions
+
+A habit is done when the area has that kind of event in the week, or in the
+month for a monthly habit with no `weeks`. A week that overlaps an exam range
+pauses the habits of `hobby` areas. PI actions are the unchecked `- [ ]` items
+under the actions heading of personal notes with `kind: pi-meeting`; a due date
+is written `due 2027-01-20`, `[due:: 2027-01-20]` or `📅 2027-01-20`.
+
+### Summaries
+
+`--summaries` adds one line to each hot or warm area. Lines are cached in
+`hq-cache.sqlite` beside the config file, keyed by a hash of their inputs, so an
+unchanged area makes no model call. A plain `docket hq` shows the cached lines
+that still match and calls nothing.
+
+    [hq]
+    lab_model   = "<an OpenRouter model>"  # no default
+    local_model = "gemma4:12b-mlx"         # default
+
+| area | model | what the prompt may hold |
+|---|---|---|
+| hub `personal`, or kind `hobby` | local Ollama at `localhost:11434` only | commits, records, ledger, plan step, note excerpts |
+| every other area | OpenRouter, key in `OPENROUTER_API_KEY` | context records, git logs outside the personal vault, and notes with `share: cloud` |
+
+A context record that cites a personal note without `share: cloud` keeps its text
+out of cloud prompts. It still counts as an event. A citation is a `personal:`
+prefix or a personal-vault path in `origin`, `source` or `sources`, or a
+`[[wikilink]]` anywhere in the record that names a personal note and no context
+note. The same applies to a record that descends from such a record, followed
+through `origin`, `source`, `sources`, `supersedes` and `parent` for up to 3
+steps. A `context:` reference to a missing file also keeps the text local. A
+quote pasted into a record with no citation is not detected.
+
+`contrib/com.docket.hq.plist` is a template for an hourly LaunchAgent. Fill in
+the `__DOCKET__` path and load it yourself. launchd does not inherit your shell
+environment, so without the key in the installed copy only the local summaries
+are made.
 
 ## docket run record
 
