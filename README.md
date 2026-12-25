@@ -14,7 +14,7 @@ markers.
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `state`, `idea new`,
 `idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
 `config check`, `index`, `run record`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
-`inbox`, `hq`.
+`inbox`, `hq`, `guard`.
 
 ## docket hq
 
@@ -42,7 +42,8 @@ will not overwrite a draft you changed.
 An area's events are:
 
 - commits on any branch of its repos, except those with an `Attended: false`
-  trailer. `folders` count the same way, by commits that touch them
+  trailer and those that only did housekeeping (below). `folders` count the same
+  way, by commits that touch them
 - the `created` and `verdict_date` of records that link its anchor
 - for each matching personal note, the dates of the commits that changed it, its
   `created`, `date` and `updated` fields (not future ones), and the modification
@@ -50,6 +51,14 @@ An area's events are:
   Autocommits count here because they are the only history of hand edits. A
   commit touching more than 20 files is an import or restructure and counts for
   nothing. Excluded notes (`docket: false`, `.docketignore`) never count
+
+A commit whose changed files all match `[hq] ignore_paths` is housekeeping. It is
+not an event, `docket state` does not list it and no summary prompt holds it. A
+commit that also changes another file counts. A merge is judged by what it brought
+in. Patterns use `.docketignore` syntax; `[]` counts every commit.
+
+    [hq]
+    ignore_paths = ["AGENTS.md", "CLAUDE.md", ".docket.toml", ".gitignore"]  # default
 
 | status | rule |
 |---|---|
@@ -136,6 +145,27 @@ quote pasted into a record with no citation is not detected.
 the `__DOCKET__` path and load it yourself. launchd does not inherit your shell
 environment, so without the key in the installed copy only the local summaries
 are made.
+
+## docket guard
+
+    docket guard [<tip>] [--since <sha>] [--remote <name>] [--repo <path>] [--denylist <path>]
+
+Fails when the commits a push would publish hold a string from
+`~/.docket/denylist.txt`: one plain string or regex per line, `#` for comments,
+case ignored. It scans every commit that no remote has, not the net diff: added
+lines, commit messages and file names. A finding names the commit, file and line,
+never the matched text. Exit 1 means blocked; exit 2 means it could not scan, and
+a missing denylist is one such case. It does not scan branch or tag names, tag
+messages, or pull request text.
+
+The denylist is local and must never be committed. Create it, then install the
+hook in each repo you want guarded, from that repo's root:
+
+    mkdir -p ~/.docket && touch ~/.docket/denylist.txt
+    install -m 755 <docket>/contrib/pre-push "$(git rev-parse --git-path hooks)/pre-push"
+
+The hook calls the `docket` on your `PATH`; set `DOCKET` to use another one.
+`git push --no-verify` skips it.
 
 ## docket run record
 

@@ -75,10 +75,12 @@ def _active(record: Record) -> dict:
     }
 
 
-def _commits(repo: Path) -> list[dict]:
+def _commits(repo: Path, ignore: tuple[str, ...]) -> list[dict]:
     if not gitinfo.has_git(repo):
         return []
-    found = sorted(commits(repo), key=lambda c: (-c.stamp, c.sha))[:COMMITS]
+    found = sorted(commits(repo, ignore=ignore), key=lambda c: (-c.stamp, c.sha))[
+        :COMMITS
+    ]
     return [
         {"date": c.date.isoformat(), "sha": c.sha[:7], "subject": c.subject}
         for c in found
@@ -126,7 +128,7 @@ def gather(cfg: Config, name: str) -> dict:
             {"id": r.docket_id, "for": fm.get_field(r.fields, "for"), "title": r.title}
             for r in _waiting(mine, "Questions")
         ],
-        "commits": _commits(repo),
+        "commits": _commits(repo, cfg.hq.ignore_paths),
         "gotchas": [{"id": r.docket_id, "title": r.title} for r in newest[:GOTCHAS]],
         "deadlines": [
             {"venue": venue, "date": when.isoformat(), "days": days}

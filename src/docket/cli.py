@@ -231,6 +231,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project", metavar="ANCHOR")
     p.add_argument("--json", action="store_true", help="print results as JSON")
 
+    p = sub.add_parser(
+        "guard",
+        help="fail if the lines a push would add match the local denylist",
+    )
+    p.add_argument("tip", nargs="?", default="HEAD", help="scan up to this commit")
+    p.add_argument("--since", metavar="SHA", help="what the remote ref holds now")
+    p.add_argument(
+        "--remote", metavar="NAME", help="skip only what this remote has (default: any)"
+    )
+    p.add_argument("--repo", default=".", help="default: the current directory")
+    p.add_argument("--denylist", metavar="PATH", help="default: ~/.docket/denylist.txt")
+
     p = sub.add_parser("run", help="experiment runs")
     run_sub = p.add_subparsers(dest="run_command", required=True)
     q = run_sub.add_parser("record", help="append one metric row to the repo's ledger")
@@ -351,6 +363,18 @@ def _attended(args: argparse.Namespace) -> bool | None:
 
 
 def dispatch(args: argparse.Namespace) -> int:
+    if args.command == "guard":  # needs no config: it runs from a git hook
+        from docket.commands.guard import run_guard
+
+        text, code = run_guard(
+            args.repo,
+            args.tip,
+            since=args.since,
+            remote=args.remote,
+            denylist=args.denylist,
+        )
+        print(text, file=sys.stderr if code else sys.stdout)
+        return code
     cfg = load_config(args.config)
     if args.command == "capture":
         from docket.commands.capture import run_capture

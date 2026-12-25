@@ -1,0 +1,16 @@
+#!/bin/sh
+# Blocks a push whose new commits add text listed in ~/.docket/denylist.txt.
+# Install, from the repo root:
+#   install -m 755 contrib/pre-push "$(git rev-parse --git-path hooks)/pre-push"
+# git passes the refs on stdin. docket never reads stdin, so this script does.
+remote="$1"
+status=0
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+	case "$local_sha" in
+	*[!0]*) ;;
+	*) continue ;; # deleting a branch adds nothing
+	esac
+	"${DOCKET:-docket}" guard "$local_sha" --since "$remote_sha" --remote "$remote" \
+		</dev/null || status=1
+done
+exit $status

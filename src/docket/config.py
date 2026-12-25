@@ -46,16 +46,21 @@ class RecallConfig:
     lexical_weight: float = 0.0
 
 
+HOUSEKEEPING = ("AGENTS.md", "CLAUDE.md", ".docket.toml", ".gitignore")
+
+
 @dataclass(frozen=True)
 class HqConfig:
     """[hq]: the two files `docket hq` reads, the page it writes and the models
-    that summarise. None means the default, which hq derives from the roots."""
+    that summarise. None means the default, which hq derives from the roots.
+    A commit whose changed files all match `ignore_paths` is not work."""
 
     areas: Path | None = None
     schedule: Path | None = None
     output: Path | None = None
     lab_model: str = ""
     local_model: str = ""
+    ignore_paths: tuple[str, ...] = HOUSEKEEPING
 
 
 @dataclass(frozen=True)
@@ -251,6 +256,12 @@ def _hq_config(raw: dict) -> HqConfig:
         if not isinstance(value, str):
             raise DocketError(f"config [hq] {key} must be a model name")
         values[key] = value.strip()
+    paths = raw.get("ignore_paths", list(HOUSEKEEPING))
+    if not isinstance(paths, list) or not all(
+        isinstance(g, str) and g.strip() for g in paths
+    ):
+        raise DocketError("config [hq] ignore_paths must be a list of patterns")
+    values["ignore_paths"] = tuple(g.strip() for g in paths)
     return HqConfig(**values)
 
 
