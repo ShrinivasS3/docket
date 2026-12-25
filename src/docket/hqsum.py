@@ -1,10 +1,13 @@
 """One-line summaries for hot and warm areas, cached by a hash of their inputs.
 
-The privacy split is decided here and nowhere else. An area of the personal hub,
-or of kind `hobby`, goes to the local Ollama server only. Every other area goes
-to OpenRouter, and its prompt is built from context records and git logs, plus
-personal notes that say `share: cloud` themselves. A backend that is not
-configured or does not answer is skipped: the page is written either way.
+The privacy split is decided here and nowhere else. A personal area (personal
+hub, or kind `hobby`) goes to the local Ollama server, unless `[privacy]
+personal = "cloud"`. Every other area goes to OpenRouter, and its prompt is
+built from context records and git logs, plus personal notes that say `share:
+cloud` themselves. Two guards cover every cloud prompt: text of a note matching
+`[privacy] local_only` never enters one, and a secret scan blocks the call.
+A backend that is not configured or does not answer is skipped: the page is
+written either way.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import unicodedata
 import urllib.error
 import urllib.request
@@ -24,16 +28,22 @@ from functools import cached_property
 from pathlib import Path
 
 from docket import frontmatter as fm
-from docket import hq
+from docket import hq, secretscan
 from docket.config import Config
-from docket.notes import Record, iter_markdown, load_records
+from docket.notes import (
+    Record,
+    hidden,
+    ignore_patterns,
+    ignored,
+    iter_markdown,
+    load_records,
+)
 
 CACHE_FILE = "hq-cache.sqlite"
 # Fixed, not $OLLAMA_HOST: a personal prompt must not be sent anywhere else.
 LOCAL_URL = "http://localhost:11434/api/chat"
 CLOUD_URL = "https://openrouter.ai/api/v1/chat/completions"
 KEY_ENV = "OPENROUTER_API_KEY"
-DEFAULT_LOCAL_MODEL = "gemma4:12b-mlx"
 LOCAL_TIMEOUT = 180  # the first call loads the model
 CLOUD_TIMEOUT = 60
 MAX_COMMITS = 10
@@ -55,6 +65,10 @@ _SUFFIX = re.compile(r"@(blob:)?[0-9a-fA-F]{7,}$")  # a pinned commit or blob
 
 class Unavailable(Exception):
     """A backend that should not be tried again this run."""
+
+
+class Blocked(Exception):
+    """This one prompt may not be sent. The message is the rule's name."""
 
 
 def _post(url: str, payload: dict, headers: dict, timeout: float, opener) -> dict:
@@ -83,7 +97,14 @@ def call_local(model: str, prompt: str) -> str:
 
 
 def call_cloud(model: str, prompt: str, key: str) -> str:
-    payload = {"model": model, "messages": [{"role": "user", "content": prompt}]}
+    # every cloud prompt leaves through here
+    if rule := secretscan.find(prompt):
+        raise Blocked(rule)
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "provider": {"zdr": True},  # endpoints that keep no data
+    }
     headers = {"Authorization": f"Bearer {key}"}
     try:
         got = _post(
@@ -116,6 +137,20 @@ def _shared(path: Path) -> bool:
 def _folded(path: Path) -> Path:
     # the macOS filesystem ignores case and Unicode form, so the check must too
     return Path(unicodedata.normalize("NFC", str(path)).casefold())
+
+
+def is_local_only(path: Path, cfg: Config) -> bool:
+    """Whether a personal-vault file matches [privacy] local_only, by its own
+    path or by the one a symlink leads to. Case is ignored, as macOS ignores it."""
+    globs = tuple(
+        unicodedata.normalize("NFC", g).casefold() for g in cfg.privacy.local_only
+    )
+    vault = cfg.personal.expanduser()
+    for note, root in ((path, vault), (path.resolve(), vault.resolve())):
+        note, root = _folded(note), _folded(root)
+        if note.is_relative_to(root) and ignored(note, root, globs):
+            return True
+    return False
 
 
 def _cited_note(value: str, cfg: Config) -> Path | None:
@@ -158,14 +193,35 @@ def _names(root: Path) -> dict[str, list[Path]]:
 class Citations:
     """Which context records may not be sent to a cloud model.
 
+    With `opted_in` (a personal area under `personal = "cloud"`) a cited note
+    need not say `share: cloud`; it only has to be readable, not excluded and not
+    local_only. Otherwise it has to say so, and not be local_only.
+
     A record cites a personal note by a path in `origin`, `source` or `sources`,
     or by a wikilink anywhere in it that names no context note. It is private if
     it, or a record it descends from within CHAIN_STEPS, cites one that does not
     say `share: cloud`.
     """
 
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, *, opted_in: bool = False):
         self.cfg = cfg
+        self.opted_in = opted_in
+
+    @cached_property
+    def _ignored(self) -> tuple[str, ...]:
+        return ignore_patterns(self.cfg.personal)
+
+    def _blocked(self, note: Path) -> bool:
+        if is_local_only(note, self.cfg):
+            return True
+        if not self.opted_in:
+            return not _shared(note)
+        vault = self.cfg.personal.expanduser().resolve()
+        try:
+            text = note.read_text(encoding="utf-8", errors="replace")
+            return hidden(note.resolve(), vault, text, self._ignored)
+        except (OSError, ValueError):
+            return True  # what cannot be read cannot be cleared
 
     @cached_property
     def _context(self) -> dict[str, list[Path]]:
@@ -192,9 +248,11 @@ class Citations:
         ]
         for link in _LINK.findall(record.text):
             key = _name(fm.link_name(f"[[{link}]]"))
+            if key not in self._context and key not in self._personal:
+                key = key.rsplit("/", 1)[-1]  # a partial path: go by the name
             if key not in self._context:
                 cited += self._personal.get(key, [])
-        return any(not _shared(note) for note in cited)
+        return any(self._blocked(note) for note in cited)
 
     def _parents(self, record: Record) -> tuple[list[Record], bool]:
         """(records it descends from, whether a `context:` ref leads nowhere)."""
@@ -265,8 +323,10 @@ def _record_lines(records: list) -> list[str]:
 def build_prompt(area: hq.Area, material: dict, citations: Citations) -> str | None:
     """The prompt for one area, or None when there is nothing to say. It holds no
     date of today, so an unchanged area hashes the same tomorrow."""
-    local = is_local(area)
-    vault = citations.cfg.personal.expanduser().resolve()
+    cfg = citations.cfg
+    personal = is_local(area)
+    local = personal and cfg.privacy.personal == "local"
+    vault = cfg.personal.expanduser().resolve()
     lines = [
         f"Commit {c.date}: {c.subject}"
         for c in material["commits"]
@@ -276,10 +336,16 @@ def build_prompt(area: hq.Area, material: dict, citations: Citations) -> str | N
     if not local:
         records = [r for r in records if not citations.private(r)]
     lines += _record_lines(records)
-    if local:
+    if personal:
         lines += material["files"]  # plan step and ledger row, from repo files
+
+    def may_send(path: Path) -> bool:
+        if local:
+            return True
+        return not is_local_only(path, cfg) and (personal or _shared(path))
+
     notes = sorted(
-        (n for n in material["notes"] if local or _shared(n.path)),
+        (n for n in material["notes"] if may_send(n.path)),
         key=lambda n: (max(n.dates, default=dt.date.min), n.rel),
         reverse=True,
     )
@@ -300,16 +366,17 @@ def _clean(reply: str) -> str:
     return ""
 
 
-def _backend(cfg: Config, local: bool) -> tuple[str, Callable[[str], str] | str]:
-    """(model, call) for one side, or (model, why it cannot be used)."""
+def _backend(
+    cfg: Config, local: bool, personal: bool
+) -> tuple[str, Callable[[str], str] | str]:
+    """(model, call) for one route, or (model, why it cannot be used)."""
     if local:
-        model = cfg.hq.local_model or DEFAULT_LOCAL_MODEL
+        model = cfg.hq.local_model or cfg.models.local.removeprefix("ollama/")
         if model.endswith("cloud"):
-            return model, f"[hq] local_model {model} runs in the cloud; refused"
+            return model, f"local model {model} runs in the cloud; refused"
         return model, lambda prompt: call_local(model, prompt)
-    model = cfg.hq.lab_model
-    if not model:
-        return model, "no [hq] lab_model"
+    lab = "" if personal else cfg.hq.lab_model
+    model = lab or cfg.models.cloud.removeprefix("openrouter/")
     key = os.environ.get(KEY_ENV)
     if not key:
         return model, f"no {KEY_ENV}"
@@ -339,8 +406,7 @@ def summarize(
     if not generate and not path.is_file():
         return ""
     by_name = {a.name: a for a in areas}
-    citations = Citations(cfg)
-    backends = {side: _backend(cfg, side) for side in (True, False)}
+    citations = {p: Citations(cfg, opted_in=p) for p in (True, False)}
     down: dict[bool, str] = {}
     made = cached = 0
     with closing(_open_cache(path)) as db:
@@ -348,11 +414,13 @@ def summarize(
             if entry["status"] not in ("hot", "warm"):
                 continue
             area = by_name[entry["name"]]
-            prompt = build_prompt(area, sources.material[area.name], citations)
+            personal = is_local(area)
+            local = personal and cfg.privacy.personal == "local"
+            material = sources.material[area.name]
+            prompt = build_prompt(area, material, citations[personal])
             if prompt is None:
                 continue
-            local = is_local(area)
-            model, call = backends[local]
+            model, call = _backend(cfg, local, personal)
             digest = hashlib.sha256(f"{local}\0{model}\0{prompt}".encode()).hexdigest()
             row = db.execute(
                 "SELECT summary FROM summaries WHERE area = ? AND hash = ?",
@@ -369,6 +437,12 @@ def summarize(
                 continue
             try:
                 line = _clean(call(prompt))
+            except Blocked as exc:
+                print(
+                    f"blocked: {area.name}: secret scan rule '{exc}'; nothing sent",
+                    file=sys.stderr,
+                )
+                continue
             except Unavailable as exc:
                 down[local] = str(exc)
                 continue

@@ -73,8 +73,17 @@ jepa = "joint-embedding predictive architecture"
 # areas    = "<PERSONAL>/areas.yaml"
 # schedule = "<PERSONAL>/schedule.yaml"
 # output   = "<PROJECTS>/../hub/HQ.html"
-# lab_model   = "<OPENROUTER-MODEL>"   # no default: unset means no lab summaries
-# local_model = "gemma4:12b-mlx"
+# lab_model   = "<OPENROUTER-MODEL>"   # over [models] cloud, lab areas only
+# local_model = "gemma4:12b-mlx"       # over [models] local
+
+# Which model each side uses, and what may leave this machine. The values shown
+# are the defaults.
+# [models]
+# cloud = "openrouter/google/gemma-4-31b-it"
+# local = "ollama/gemma4:12b-mlx"
+# [privacy]
+# personal   = "local"        # "cloud" sends personal areas to the cloud model
+# local_only = ["Private/**", "Journal/**"]   # never sent, in either mode
 
 [identity]
 # Stamped onto every record docket writes, and onto the commit trailers its

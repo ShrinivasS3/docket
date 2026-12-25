@@ -98,17 +98,33 @@ is written `due 2027-01-20`, `[due:: 2027-01-20]` or `📅 2027-01-20`.
 unchanged area makes no model call. A plain `docket hq` shows the cached lines
 that still match and calls nothing.
 
-    [hq]
-    lab_model   = "<an OpenRouter model>"  # no default
-    local_model = "gemma4:12b-mlx"         # default
+    [models]
+    cloud = "openrouter/google/gemma-4-31b-it"  # default
+    local = "ollama/gemma4:12b-mlx"             # default
+
+    [privacy]
+    personal   = "local"                        # default; or "cloud"
+    local_only = ["Private/**", "Journal/**"]   # default
+
+`[hq] lab_model` and `local_model`, when set, override these for lab and local
+summaries. Cloud calls go to OpenRouter with the key in `OPENROUTER_API_KEY`.
 
 | area | model | what the prompt may hold |
 |---|---|---|
-| hub `personal`, or kind `hobby` | local Ollama at `localhost:11434` only | commits, records, ledger, plan step, note excerpts |
-| every other area | OpenRouter, key in `OPENROUTER_API_KEY` | context records, git logs outside the personal vault, and notes with `share: cloud` |
+| hub `personal` or kind `hobby`, `personal = "local"` | local Ollama at `localhost:11434` only | commits, records, ledger, plan step, note excerpts |
+| the same, `personal = "cloud"` | `[models] cloud` | the same, without `local_only` text and git logs of the personal vault |
+| every other area | `[hq] lab_model`, else `[models] cloud` | context records, git logs outside the personal vault, and notes with `share: cloud` |
+
+Two guards apply to every cloud prompt. Text of a personal note matching a
+`local_only` glob never enters one, even with `share: cloud`. A secret scan
+blocks the call if the prompt holds a key or token shape, a PEM block, an
+assigned `password=`, `token=` or `api_key=`, or a long random-looking run. It
+prints the area and the rule, never the text. Every request asks OpenRouter for
+zero-data-retention endpoints (`"provider": {"zdr": true}`).
 
 A context record that cites a personal note without `share: cloud` keeps its text
-out of cloud prompts. It still counts as an event. A citation is a `personal:`
+out of cloud prompts. For a personal area under `personal = "cloud"`, only a cited
+note that is `local_only`, excluded or missing does this. It still counts as an event. A citation is a `personal:`
 prefix or a personal-vault path in `origin`, `source` or `sources`, or a
 `[[wikilink]]` anywhere in the record that names a personal note and no context
 note. The same applies to a record that descends from such a record, followed
