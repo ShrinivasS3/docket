@@ -59,6 +59,24 @@ class HqConfig:
 
 
 @dataclass(frozen=True)
+class ModelsConfig:
+    """[models]: `<provider>/<model>` for each side. [hq] lab_model and
+    local_model override these for hq's lab and local summaries."""
+
+    cloud: str = "openrouter/google/gemma-4-31b-it"
+    local: str = "ollama/gemma4:12b-mlx"
+
+
+@dataclass(frozen=True)
+class PrivacyConfig:
+    """[privacy]: whether personal areas may use the cloud model, and the
+    personal-vault globs whose text never may."""
+
+    personal: str = "local"
+    local_only: tuple[str, ...] = ("Private/**", "Journal/**")
+
+
+@dataclass(frozen=True)
 class IdentityConfig:
     """[identity]: which machine role wrote a record, and whether a human was there.
 
@@ -74,6 +92,7 @@ class IdentityConfig:
 
     device: str = ""
     attended: bool = True
+    id_block: int = 0  # which thousand this machine numbers its records in
 
     @property
     def present(self) -> bool:
@@ -111,6 +130,8 @@ class Config:
     recall: RecallConfig = RecallConfig()
     identity: IdentityConfig = IdentityConfig()
     hq: HqConfig = HqConfig()
+    models: ModelsConfig = ModelsConfig()
+    privacy: PrivacyConfig = PrivacyConfig()
 
     @property
     def projects(self) -> Path:
@@ -189,7 +210,31 @@ def load_config(explicit: str | Path | None = None) -> Config:
         recall=_recall_config(data.get("recall") or {}),
         identity=_identity_config(data.get("identity")),
         hq=_hq_config(data.get("hq") or {}),
+        models=_models_config(data.get("models") or {}),
+        privacy=_privacy_config(data.get("privacy") or {}),
     )
+
+
+def _models_config(raw: dict) -> ModelsConfig:
+    values = {}
+    for key in ("cloud", "local"):
+        value = raw.get(key, getattr(ModelsConfig, key))
+        if not isinstance(value, str) or not value.strip():
+            raise DocketError(f"config [models] {key} must be a model name")
+        values[key] = value.strip()
+    return ModelsConfig(**values)
+
+
+def _privacy_config(raw: dict) -> PrivacyConfig:
+    personal = raw.get("personal", PrivacyConfig.personal)
+    if personal not in ("local", "cloud"):
+        raise DocketError('config [privacy] personal must be "local" or "cloud"')
+    globs = raw.get("local_only", list(PrivacyConfig.local_only))
+    if not isinstance(globs, list) or not all(
+        isinstance(g, str) and g.strip() for g in globs
+    ):
+        raise DocketError("config [privacy] local_only must be a list of globs")
+    return PrivacyConfig(personal, tuple(g.strip() for g in globs))
 
 
 def _hq_config(raw: dict) -> HqConfig:
@@ -228,7 +273,10 @@ def _identity_config(raw: dict | None) -> IdentityConfig:
     attended = raw.get("attended", True)
     if not isinstance(attended, bool):
         raise DocketError("config [identity] attended must be true or false")
-    return IdentityConfig(device=device.strip(), attended=attended)
+    block = raw.get("id_block", 0)
+    if isinstance(block, bool) or not isinstance(block, int) or not 0 <= block <= 9:
+        raise DocketError("config [identity] id_block must be a whole number 0 to 9")
+    return IdentityConfig(device=device.strip(), attended=attended, id_block=block)
 
 
 def _recall_config(raw: dict) -> RecallConfig:

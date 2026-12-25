@@ -67,6 +67,7 @@ def test_brief_fully_populated(vault, repo, cli):
         "Standing claim: Grids emerge from prediction alone, not from supervision.",
         "Branch:         experiments/fresh-one · 2 commits since last push (2026-09-02)",  # noqa: E501
         "Active idea:    0003 — Grid emergence under prediction. Gate 2026-09-30.",
+        "Last decision:  2026-08-19 testproj-0005 — refutes: Longer horizon (idea date; no verdict_date)",  # noqa: E501
         "Last 3 runs:    r3 0003 gridness=0.33; r4 0003 gridness=0.34; r5 0003 gridness=0.35",  # noqa: E501
         "Falsified here: 0005 Longer horizon; 0004 Bigger predictor; 0002 Cross entropy on dog; +1 more",  # noqa: E501
         "Gotchas:        X0001 (this project); X0002 (readout)",

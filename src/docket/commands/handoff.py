@@ -61,7 +61,9 @@ def run_handoff_new(
             return f"{prefix}unchanged  {record.path.name}: handoff already filed"
 
     rec.ensure_anchors(cfg, [CATEGORY, project, "Open"], dry_run=dry_run)
-    docket_id = f"{ID_PREFIX}{next_number(records, ID_PREFIX):04d}"
+    docket_id = (
+        f"{ID_PREFIX}{next_number(records, ID_PREFIX, cfg.identity.id_block):04d}"
+    )
     fields = {
         **rec.link_fields(CATEGORY, project),
         "status": fm.wikilink("Open"),

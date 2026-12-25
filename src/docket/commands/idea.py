@@ -15,6 +15,7 @@ from pathlib import Path
 
 from docket import frontmatter as fm
 from docket import gitinfo
+from docket import records as rec
 from docket.commands.capture import BLOCK as SCRATCH
 from docket.commands.capture import BULLET
 from docket.config import Config, DocketError, Refused
@@ -154,7 +155,7 @@ def import_ideas(
         candidates.append((gitinfo.commit_date(repo, ref), name, pattern))
     candidates.sort()  # oldest branch gets the lowest number on first import
 
-    number = next_number(records, prefix)
+    number = next_number(records, prefix, cfg.identity.id_block)
     for last_commit, name, pattern in candidates:
         is_merged = name in merged
         status = status_for(is_merged, (now - last_commit).days)
@@ -606,7 +607,8 @@ def new_idea(
     if record is not None:
         own_id = record.docket_id or ""
     else:
-        own_id = f"{pid.lower()}-{next_number(records, f'{pid.lower()}-'):04d}"
+        number = next_number(records, f"{pid.lower()}-", cfg.identity.id_block)
+        own_id = f"{pid.lower()}-{number:04d}"
     _refuse_overwrite(
         record,
         docket_id=own_id,
@@ -666,7 +668,42 @@ def new_idea(
             now=now,
         )
         write_text(cfg, cfg.dashboard, scratch.doc.to_text(), dry_run=dry_run)
+        if done := _close_capture(cfg, records, scratch, plan.filename, dry_run):
+            plan.notes.append(f"capture {done} is Done")
     return plan
+
+
+def _close_capture(
+    cfg: Config,
+    records: list[Record],
+    scratch: Scratch,
+    filename: str,
+    dry_run: bool,
+) -> str:
+    """Mark the open capture behind a promoted scratch line Done and link it to
+    the idea. Returns its id, or "" when the line has no capture."""
+    matches = [
+        r
+        for r in records
+        if r.category == "Captures"
+        and r.status == "Open"
+        and r.body.strip() == scratch.text
+    ]
+    if not matches:
+        return ""
+    # the same words captured twice: take the one from the line's day
+    record = min(
+        matches,
+        key=lambda r: (
+            str(r.fields.get("created")) != scratch.date_text,
+            r.docket_id or "",
+        ),
+    )
+    rec.ensure_anchors(cfg, ["Done"], dry_run=dry_run)
+    fm_text = fm.set_field(record.fm_text, "status", fm.wikilink("Done"))
+    fm_text = fm.set_field(fm_text, "promoted_to", fm.wikilink(Path(filename).stem))
+    write_text(cfg, record.path, record.with_frontmatter(fm_text), dry_run=dry_run)
+    return record.docket_id or record.path.stem
 
 
 def _create(
@@ -690,7 +727,7 @@ def _create(
 ) -> NewPlan:
     status = "In Progress"  # an idea you are filing is one you are about to work
     prefix = f"{pid.lower()}-"
-    docket_id = f"{prefix}{next_number(records, prefix):04d}"
+    docket_id = f"{prefix}{next_number(records, prefix, cfg.identity.id_block):04d}"
     slug = slugify(branch.rsplit("/", 1)[-1])
     title = titleize(slug)
     fields = {

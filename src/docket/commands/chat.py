@@ -117,7 +117,9 @@ def run_chat_save(
             return f"{prefix}unchanged  {record.path.name}: chat already saved"
 
     rec.ensure_anchors(cfg, [CATEGORY, project], dry_run=dry_run)
-    docket_id = f"{ID_PREFIX}{next_number(records, ID_PREFIX):04d}"
+    docket_id = (
+        f"{ID_PREFIX}{next_number(records, ID_PREFIX, cfg.identity.id_block):04d}"
+    )
     origin = ""
     if parent is not None:
         thread_text = _thread_text(parent, docket_id, harness)

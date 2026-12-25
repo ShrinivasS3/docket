@@ -11,7 +11,7 @@ Every write is idempotent, confined to the three configured roots, and never
 touches file content outside `<!-- docket:begin X -->` / `<!-- docket:end X -->`
 markers.
 
-Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
+Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `state`, `idea new`,
 `idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
 `config check`, `index`, `run record`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
 `inbox`, `hq`.
@@ -98,17 +98,33 @@ is written `due 2027-01-20`, `[due:: 2027-01-20]` or `📅 2027-01-20`.
 unchanged area makes no model call. A plain `docket hq` shows the cached lines
 that still match and calls nothing.
 
-    [hq]
-    lab_model   = "<an OpenRouter model>"  # no default
-    local_model = "gemma4:12b-mlx"         # default
+    [models]
+    cloud = "openrouter/google/gemma-4-31b-it"  # default
+    local = "ollama/gemma4:12b-mlx"             # default
+
+    [privacy]
+    personal   = "local"                        # default; or "cloud"
+    local_only = ["Private/**", "Journal/**"]   # default
+
+`[hq] lab_model` and `local_model`, when set, override these for lab and local
+summaries. Cloud calls go to OpenRouter with the key in `OPENROUTER_API_KEY`.
 
 | area | model | what the prompt may hold |
 |---|---|---|
-| hub `personal`, or kind `hobby` | local Ollama at `localhost:11434` only | commits, records, ledger, plan step, note excerpts |
-| every other area | OpenRouter, key in `OPENROUTER_API_KEY` | context records, git logs outside the personal vault, and notes with `share: cloud` |
+| hub `personal` or kind `hobby`, `personal = "local"` | local Ollama at `localhost:11434` only | commits, records, ledger, plan step, note excerpts |
+| the same, `personal = "cloud"` | `[models] cloud` | the same, without `local_only` text and git logs of the personal vault |
+| every other area | `[hq] lab_model`, else `[models] cloud` | context records, git logs outside the personal vault, and notes: with `share: cloud` under `"local"`, any note under `"cloud"` |
+
+Two guards apply to every cloud prompt. Text of a personal note matching a
+`local_only` glob never enters one, even with `share: cloud`. A secret scan
+blocks the call if the prompt holds a key or token shape, a PEM block, an
+assigned `password=`, `token=` or `api_key=`, or a long random-looking run. It
+prints the area and the rule, never the text. Every request asks OpenRouter for
+zero-data-retention endpoints (`"provider": {"zdr": true}`).
 
 A context record that cites a personal note without `share: cloud` keeps its text
-out of cloud prompts. It still counts as an event. A citation is a `personal:`
+out of cloud prompts. Under `personal = "cloud"`, only a cited note that is
+`local_only`, excluded or missing does this. It still counts as an event. A citation is a `personal:`
 prefix or a personal-vault path in `origin`, `source` or `sources`, or a
 `[[wikilink]]` anywhere in the record that names a personal note and no context
 note. The same applies to a record that descends from such a record, followed
@@ -132,7 +148,8 @@ none, it creates `experiments/RESULTS.tsv` with the columns `date`, `run_id`,
 `idea_id`, `metric`, `value`, `note`, `commit`, `device`, `attended`. An existing
 header is never changed: cells are placed by column name (`idea` counts as
 `idea_id`), and a field with no column is named in a warning. An unknown idea id
-is refused. It records evidence and never writes a verdict.
+is refused. It records evidence and never writes a verdict. It holds an exclusive
+lock on the ledger while appending, so two runs at once both land.
 
 ## docket capture
 
@@ -196,6 +213,17 @@ current directory: it must lie under the projects root and maps to the repo that
 contains it. `init --check` follows the same rule. A nested repo named without a
 path from the root, such as `brief group/repo`, therefore resolves only from the
 projects root.
+
+The brief also carries a `Last decision:` line: the newest of a verdict set on
+an idea, or the first `## Decisions` bullet of the newest chat record. A verdict
+without a `verdict_date` borrows the idea's own date, and the line says so.
+
+`docket state <project>` answers "where is this project" in one call, within
+3000 characters: standing claim, branch, the active idea with its gate, the
+eight newest ideas, the last decision, open handoffs and questions, the five
+newest attended commits, the three newest gotchas and pending deadlines. It
+reads files and git only and writes nothing. `--json` prints the same fields
+unclipped. The project argument resolves as it does for `brief`.
 
 `docket brief --hub` prints a digest across all projects within the same budget:
 open handoffs, open questions for you, overdue gates, and the newest three
@@ -366,7 +394,9 @@ block. It names the line by its exact text, or by any substring that matches
 only one — two matches is an error listing both, because promoting the wrong
 line edits a file you were not looking at. The line's text is pulled into the
 record body as a dated quote, and the line itself is replaced in place with a
-three-line stub naming the record, the branch, and the gate:
+three-line stub naming the record, the branch, and the gate. If an open capture
+record holds the same text, it is set to `Done` and its `promoted_to` field
+links the idea:
 
 ```markdown
 - 2026-09-03: try a nonlinear readout on frozen h_t → [[idea-pathjepa-0035-nonlinear-readout]]
@@ -431,6 +461,13 @@ attended: true
 device   = "mac"      # a role: mac, cnslab, hermes
 attended = true
 ```
+
+**Every machine that writes to the vault needs its own `id_block`.** Ids are
+numbered from the records a clone can see, so two clones that write without
+pulling would otherwise give two records the same id. `id_block = k`, 0 to 9,
+numbers this machine's records from `k*1000+1` to `k*1000+999`: with `mac` at 0
+(the default) and `cnslab` at 1, they file `X0001` and `X1001`. Two machines
+left on the same block can still collide; `docket check` reports that as a FAIL.
 
 **`device` is a role, never a hostname.** A hostname stops being comparable the
 moment the machine is replaced or renamed, and the question a record has to
@@ -536,7 +573,7 @@ sequence are a different config, and a reorder that read as clean would be a
 silent behaviour change.
 
 **Machine-specific values are never compared**: the three roots, the dashboard
-target, `identity.device` and `identity.attended`. They differ legitimately on
+target, `identity.device`, `identity.attended` and `identity.id_block`. They differ legitimately on
 every machine, and a report full of differences nobody can act on is a report
 nobody reads. `device` and the paths carry `<PLACEHOLDER>` values in the
 template, and a test fails if a real path or role is ever committed there.

@@ -1,3 +1,9 @@
+import subprocess
+import sys
+
+import pytest
+
+from docket import records
 from tests.conftest import snapshot
 from tests.test_brief import _idea
 
@@ -69,3 +75,68 @@ def test_brief_keeps_metric_and_value_of_long_run_ids(vault, here, cli):
     assert "placeholder_score_high=0.2222" in runs
     assert "synthet…" in runs
     assert "metric=value" not in runs  # the header is not a run
+
+
+def test_two_concurrent_records_both_land(vault, repo):
+    _idea(vault, 3, "Grid")
+    (repo.path / "experiments").mkdir()
+    ledger = repo.path / "experiments" / "RESULTS.tsv"
+    ledger.write_text("run_id\tidea_id\tmetric\tvalue\n")
+    procs = [
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "docket",
+                "run",
+                "record",
+                "--run-id",
+                f"dk-{n}",
+                "--idea",
+                "testproj-0003",
+                "--metric",
+                "m",
+                "--value",
+                str(n),
+                "--project",
+                "TestProj",
+            ],  # fmt: skip
+            stdout=subprocess.DEVNULL,
+        )
+        for n in range(2)
+    ]
+    assert [p.wait(timeout=30) for p in procs] == [0, 0]
+    rows = ledger.read_text().splitlines()[1:]
+    assert sorted(r.split("\t")[0] for r in rows) == ["dk-0", "dk-1"]
+
+
+def test_record_waits_for_a_held_ledger_lock(vault, repo):
+    _idea(vault, 3, "Grid")
+    (repo.path / "experiments").mkdir()
+    ledger = repo.path / "experiments" / "RESULTS.tsv"
+    ledger.write_text("run_id\tidea_id\tmetric\tvalue\n")
+    with records.locked(ledger):
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "docket",
+                "run",
+                "record",
+                "--run-id",
+                "dk-1",
+                "--idea",
+                "testproj-0003",
+                "--metric",
+                "m",
+                "--value",
+                "1",
+                "--project",
+                "TestProj",
+            ],  # fmt: skip
+            stdout=subprocess.DEVNULL,
+        )
+        with pytest.raises(subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
+    assert proc.wait(timeout=30) == 0
+    assert "dk-1" in ledger.read_text()

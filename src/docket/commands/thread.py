@@ -37,7 +37,9 @@ def run_thread_new(
             return f"unchanged  {record.path.name}: thread already exists"
 
     rec.ensure_anchors(cfg, [CATEGORY, project, STATUS], dry_run=dry_run)
-    docket_id = f"{ID_PREFIX}{next_number(records, ID_PREFIX):04d}"
+    docket_id = (
+        f"{ID_PREFIX}{next_number(records, ID_PREFIX, cfg.identity.id_block):04d}"
+    )
     fields = {
         **rec.link_fields(CATEGORY, project),
         "status": fm.wikilink(STATUS),

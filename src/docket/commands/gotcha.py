@@ -74,7 +74,9 @@ def run_gotcha(
                 file=sys.stderr,
             )
 
-    docket_id = f"{ID_PREFIX}{next_number(records, ID_PREFIX):04d}"
+    docket_id = (
+        f"{ID_PREFIX}{next_number(records, ID_PREFIX, cfg.identity.id_block):04d}"
+    )
     fields = {
         "categories": fm.wikilink(CATEGORY),
         "type": fm.wikilink(project),

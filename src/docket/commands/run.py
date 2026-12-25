@@ -3,6 +3,9 @@ never a verdict."""
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+from pathlib import Path
+
 from docket import gitinfo
 from docket import records as rec
 from docket.commands.brief import LEDGERS, current_repo, resolve_project
@@ -33,6 +36,30 @@ def _commit(repo) -> str:
         return gitinfo.run_git(repo, "rev-parse", "--short", "HEAD").strip()
     except DocketError:  # no commits yet
         return ""
+
+
+def _append(cfg: Config, path: Path, row: dict, dry_run: bool) -> list[str]:
+    """Add `row` to the ledger under its own header; returns the column names."""
+    text = read_text(path) if path.is_file() else "\t".join(COLUMNS) + "\n"
+    lines = [
+        line
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if not lines:
+        lines = ["\t".join(COLUMNS)]
+        text += ("" if not text or text.endswith("\n") else "\n") + lines[0] + "\n"
+    header = [h.strip().lower() for h in lines[0].split("\t")]
+    names = [ALIASES.get(h, h) for h in header]
+    missing = [c for c in REQUIRED if c not in names]
+    if missing:
+        raise DocketError(f"{path} has no column for: {', '.join(missing)}")
+    newline = "\r\n" if "\r\n" in text else "\n"
+    if not text.endswith("\n"):
+        text += newline
+    cells = "\t".join(row.get(n, "") for n in names)
+    write_text(cfg, path, text + cells + newline, dry_run=dry_run)
+    return names
 
 
 def run_run_record(
@@ -75,33 +102,13 @@ def run_run_record(
         "attended": "" if attended is None else str(attended).lower(),
     }
 
-    # the lock is on the repo, so two parallel runs cannot drop each other's row
+    # the repo lock covers creating the ledger; the file lock covers a ledger
+    # that two repos reach through a symlink
     with rec.locked(repo):
         path = next((repo / r for r in LEDGERS if (repo / r).is_file()), None)
-        if path is None:
-            path = repo / LEDGERS[0]
-            text = "\t".join(COLUMNS) + "\n"
-        else:
-            path = path.resolve()  # write through a symlinked ledger
-            text = read_text(path)
-        lines = [
-            line
-            for line in text.splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
-        if not lines:
-            lines = ["\t".join(COLUMNS)]
-            text += ("" if not text or text.endswith("\n") else "\n") + lines[0] + "\n"
-        header = [h.strip().lower() for h in lines[0].split("\t")]
-        names = [ALIASES.get(h, h) for h in header]
-        missing = [c for c in REQUIRED if c not in names]
-        if missing:
-            raise DocketError(f"{path} has no column for: {', '.join(missing)}")
-        newline = "\r\n" if "\r\n" in text else "\n"
-        if not text.endswith("\n"):
-            text += newline
-        cells = "\t".join(row.get(n, "") for n in names)
-        write_text(cfg, path, text + cells + newline, dry_run=dry_run)
+        path = (path or repo / LEDGERS[0]).resolve()  # write through a symlink
+        with rec.locked(path) if path.is_file() else nullcontext():
+            names = _append(cfg, path, row, dry_run)
 
     prefix = "[dry-run] " if dry_run else ""
     report = f"{prefix}recorded  {path}: {run_id} {idea_id} {metric}={value}"
