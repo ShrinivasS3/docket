@@ -317,6 +317,12 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--hub", action="store_true", help="digest across all projects")
 
     p = sub.add_parser(
+        "state", help="where one project stands: idea, gate, decisions, commits"
+    )
+    p.add_argument("project", help="repo name under the projects root, or a path")
+    p.add_argument("--json", action="store_true", help="print the fields as JSON")
+
+    p = sub.add_parser(
         "hq", help="write HQ.html: the status of every area, from files only"
     )
     p.add_argument("--areas", metavar="PATH", help="areas file, over [hq] areas")
@@ -577,6 +583,11 @@ def dispatch(args: argparse.Namespace) -> int:
 
         name = None if args.hub else args.project or current_repo(cfg)
         print(run_brief(cfg, name) if name else run_hub_brief(cfg))
+        return 0
+    if args.command == "state":
+        from docket.commands.state import run_state
+
+        print(run_state(cfg, args.project, as_json=args.json))
         return 0
     if args.command == "hq":
         from docket.commands.hq import run_hq

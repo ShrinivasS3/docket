@@ -24,6 +24,7 @@ from docket.blocking import registered_dirs
 from docket.commands.dash import deadline_status, load_deadlines
 from docket.commands.inbox import age_key
 from docket.config import Config, DocketError
+from docket.decision import decision_line, last_decision
 from docket.notes import (
     Record,
     dir_in_projects,
@@ -236,11 +237,12 @@ def falsified_line(records: list[Record], pid: str, width: int, limit: int) -> s
     return "; ".join(shown) + (f"; +{more} more" if more > 0 else "")
 
 
-def gotcha_line(
-    all_records: list[Record], mine: list[Record], pid: str, limit: int
-) -> str:
-    """Gotchas filed under this project, then gotchas whose scope tags all
-    appear in this project's vocabulary (ids, titles, branches, scope tags)."""
+def _gotcha_hits(
+    all_records: list[Record], mine: list[Record], pid: str
+) -> list[tuple[int, str, str]]:
+    """(rank, id, why) of the gotchas that apply, best first: gotchas filed
+    under this project, then gotchas whose scope tags all appear in this
+    project's vocabulary (ids, titles, branches, scope tags)."""
     vocab = _stems(pid)
     for record in mine:
         vocab |= _stems(record.title)
@@ -260,6 +262,13 @@ def gotcha_line(
         if overlap:
             hits.append((1, did, ", ".join(overlap[:2])))
     hits.sort()
+    return hits
+
+
+def gotcha_line(
+    all_records: list[Record], mine: list[Record], pid: str, limit: int
+) -> str:
+    hits = _gotcha_hits(all_records, mine, pid)
     if not hits:
         return "none"
     shown = [f"{did} ({why})" for _, did, why in hits[:limit]]
@@ -267,9 +276,12 @@ def gotcha_line(
     return "; ".join(shown) + (f"; +{more} more" if more > 0 else "")
 
 
-def deadline_line(cfg: Config, names: set[str], now: dt.date) -> str:
-    best: tuple[int, str, dt.date] | None = None
-    best_key: tuple[int, int] = (2, 0)
+def project_deadlines(
+    cfg: Config, names: set[str], now: dt.date
+) -> list[tuple[int, str, dt.date]]:
+    """(days, venue, date) of pending deadlines naming the project: upcoming
+    ones nearest first, then missed ones, most recent first."""
+    found = []
     for entry in load_deadlines(cfg):
         venue = str(entry.get("venue") or entry.get("name") or "?")
         if deadline_status(entry, venue) != "pending":
@@ -281,14 +293,15 @@ def deadline_line(cfg: Config, names: set[str], now: dt.date) -> str:
         when = to_date(entry.get("date"))
         if when is None:
             continue
-        days = (when - now).days
-        # nearest upcoming wins; failing that, the most recently missed
-        key = (0, days) if days >= 0 else (1, -days)
-        if key < best_key:
-            best, best_key = (days, venue, when), key
-    if best is None:
+        found.append(((when - now).days, venue, when))
+    return sorted(found, key=lambda d: (d[0] < 0, abs(d[0])))
+
+
+def deadline_line(cfg: Config, names: set[str], now: dt.date) -> str:
+    found = project_deadlines(cfg, names, now)
+    if not found:
         return "none"
-    days, venue, when = best
+    days, venue, when = found[0]
     if days == 0:
         return f"{venue} today ({when})"
     if days < 0:
@@ -419,10 +432,12 @@ def _render(
             branch = gitinfo.run_git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
         except DocketError:
             branch = None
+    decision = last_decision(mine)
     rows: list[tuple[str, str | None]] = [
         ("Standing claim:", standing_claim(repo, claim_w)),
         ("Branch:", branch_line(repo)),
         ("Active idea:", active_idea(mine, pid, branch, title_w)),
+        ("Last decision:", decision_line(decision, claim_w) if decision else None),
         ("Last 3 runs:", runs_line(repo, title_w)),
         ("Falsified here:", falsified_line(mine, pid, title_w, limit)),
         ("Gotchas:", gotcha_line(all_records, mine, pid, limit)),

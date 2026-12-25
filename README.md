@@ -11,7 +11,7 @@ Every write is idempotent, confined to the three configured roots, and never
 touches file content outside `<!-- docket:begin X -->` / `<!-- docket:end X -->`
 markers.
 
-Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `idea new`,
+Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `state`, `idea new`,
 `idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
 `config check`, `index`, `run record`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
 `inbox`, `hq`.
@@ -196,6 +196,17 @@ current directory: it must lie under the projects root and maps to the repo that
 contains it. `init --check` follows the same rule. A nested repo named without a
 path from the root, such as `brief group/repo`, therefore resolves only from the
 projects root.
+
+The brief also carries a `Last decision:` line: the newest of a verdict set on
+an idea, or the first `## Decisions` bullet of the newest chat record. A verdict
+without a `verdict_date` borrows the idea's own date, and the line says so.
+
+`docket state <project>` answers "where is this project" in one call, within
+3000 characters: standing claim, branch, the active idea with its gate, the
+eight newest ideas, the last decision, open handoffs and questions, the five
+newest attended commits, the three newest gotchas and pending deadlines. It
+reads files and git only and writes nothing. `--json` prints the same fields
+unclipped. The project argument resolves as it does for `brief`.
 
 `docket brief --hub` prints a digest across all projects within the same budget:
 open handoffs, open questions for you, overdue gates, and the newest three
