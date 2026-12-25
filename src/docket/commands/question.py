@@ -38,7 +38,9 @@ def run_question_new(
             return f"{prefix}unchanged  {record.path.name}: question already open"
 
     rec.ensure_anchors(cfg, [CATEGORY, project, "Open"], dry_run=dry_run)
-    docket_id = f"{ID_PREFIX}{next_number(records, ID_PREFIX):04d}"
+    docket_id = (
+        f"{ID_PREFIX}{next_number(records, ID_PREFIX, cfg.identity.id_block):04d}"
+    )
     title = text if len(text) <= 80 else text[:79].rstrip() + "…"
     fields = {
         **rec.link_fields(CATEGORY, project),

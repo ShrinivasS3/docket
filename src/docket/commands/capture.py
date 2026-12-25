@@ -42,7 +42,9 @@ def _record(
 
     anchors = [CATEGORY, "Open", *([project] if project else [])]
     rec.ensure_anchors(cfg, anchors, dry_run=dry_run)
-    docket_id = f"{ID_PREFIX}{next_number(records, ID_PREFIX):04d}"
+    docket_id = (
+        f"{ID_PREFIX}{next_number(records, ID_PREFIX, cfg.identity.id_block):04d}"
+    )
     links = {"categories": fm.wikilink(CATEGORY)}
     if project:
         links["type"] = fm.wikilink(project)

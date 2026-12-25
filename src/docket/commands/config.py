@@ -34,6 +34,7 @@ MACHINE_SPECIFIC = frozenset(
         "dashboard.target",
         "identity.device",
         "identity.attended",
+        "identity.id_block",
     }
 )
 

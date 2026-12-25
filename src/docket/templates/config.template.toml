@@ -99,3 +99,7 @@ jepa = "joint-embedding predictive architecture"
 # field is written at all. A scheduler-only machine sets attended = false.
 device   = "<ROLE>"            # mac | cnslab | hermes
 attended = true
+# Which thousand this machine numbers records in, 0 to 9. EVERY machine that
+# writes to the vault needs its own, or two clones allocate the same ids:
+# mac 0 (the default: 0001-0999), cnslab 1 (1001-1999), hermes 2.
+# id_block = 0

@@ -148,7 +148,8 @@ none, it creates `experiments/RESULTS.tsv` with the columns `date`, `run_id`,
 `idea_id`, `metric`, `value`, `note`, `commit`, `device`, `attended`. An existing
 header is never changed: cells are placed by column name (`idea` counts as
 `idea_id`), and a field with no column is named in a warning. An unknown idea id
-is refused. It records evidence and never writes a verdict.
+is refused. It records evidence and never writes a verdict. It holds an exclusive
+lock on the ledger while appending, so two runs at once both land.
 
 ## docket capture
 
@@ -393,7 +394,9 @@ block. It names the line by its exact text, or by any substring that matches
 only one — two matches is an error listing both, because promoting the wrong
 line edits a file you were not looking at. The line's text is pulled into the
 record body as a dated quote, and the line itself is replaced in place with a
-three-line stub naming the record, the branch, and the gate:
+three-line stub naming the record, the branch, and the gate. If an open capture
+record holds the same text, it is set to `Done` and its `promoted_to` field
+links the idea:
 
 ```markdown
 - 2026-09-03: try a nonlinear readout on frozen h_t → [[idea-pathjepa-0035-nonlinear-readout]]
@@ -458,6 +461,13 @@ attended: true
 device   = "mac"      # a role: mac, cnslab, hermes
 attended = true
 ```
+
+**Every machine that writes to the vault needs its own `id_block`.** Ids are
+numbered from the records a clone can see, so two clones that write without
+pulling would otherwise give two records the same id. `id_block = k`, 0 to 9,
+numbers this machine's records from `k*1000+1` to `k*1000+999`: with `mac` at 0
+(the default) and `cnslab` at 1, they file `X0001` and `X1001`. Two machines
+left on the same block can still collide; `docket check` reports that as a FAIL.
 
 **`device` is a role, never a hostname.** A hostname stops being comparable the
 moment the machine is replaced or renamed, and the question a record has to
@@ -563,7 +573,7 @@ sequence are a different config, and a reorder that read as clean would be a
 silent behaviour change.
 
 **Machine-specific values are never compared**: the three roots, the dashboard
-target, `identity.device` and `identity.attended`. They differ legitimately on
+target, `identity.device`, `identity.attended` and `identity.id_block`. They differ legitimately on
 every machine, and a report full of differences nobody can act on is a report
 nobody reads. `device` and the paths carry `<PLACEHOLDER>` values in the
 template, and a test fails if a real path or role is ever committed there.

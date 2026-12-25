@@ -275,17 +275,25 @@ def titleize(slug: str) -> str:
     return text[:1].upper() + text[1:] if text else slug
 
 
-def next_number(records: list[Record], prefix: str) -> int:
-    """1 + the highest numeric suffix among docket_ids starting with `prefix`."""
+ID_BLOCK = 1000
+
+
+def next_number(records: list[Record], prefix: str, block: int = 0) -> int:
+    """1 + the highest numeric suffix among docket_ids starting with `prefix`,
+    within this machine's block. Block k owns k*1000+1 to k*1000+999, so two
+    clones that write without pulling cannot allocate the same id."""
+    first, end = block * ID_BLOCK, (block + 1) * ID_BLOCK
     pattern = re.compile(rf"^{re.escape(prefix)}(\d+)$")
-    highest = 0
+    highest = first
     for record in records:
         did = record.docket_id
         if did is None:
             continue
         match = pattern.match(did)
-        if match:
+        if match and first <= int(match.group(1)) < end:
             highest = max(highest, int(match.group(1)))
+    if highest + 1 >= end:
+        raise DocketError(f"id block {block} is full for {prefix}")
     return highest + 1
 
 

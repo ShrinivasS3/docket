@@ -92,6 +92,7 @@ class IdentityConfig:
 
     device: str = ""
     attended: bool = True
+    id_block: int = 0  # which thousand this machine numbers its records in
 
     @property
     def present(self) -> bool:
@@ -272,7 +273,10 @@ def _identity_config(raw: dict | None) -> IdentityConfig:
     attended = raw.get("attended", True)
     if not isinstance(attended, bool):
         raise DocketError("config [identity] attended must be true or false")
-    return IdentityConfig(device=device.strip(), attended=attended)
+    block = raw.get("id_block", 0)
+    if isinstance(block, bool) or not isinstance(block, int) or not 0 <= block <= 9:
+        raise DocketError("config [identity] id_block must be a whole number 0 to 9")
+    return IdentityConfig(device=device.strip(), attended=attended, id_block=block)
 
 
 def _recall_config(raw: dict) -> RecallConfig:
