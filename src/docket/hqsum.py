@@ -3,9 +3,10 @@
 The privacy split is decided here and nowhere else. A personal area (personal
 hub, or kind `hobby`) goes to the local Ollama server, unless `[privacy]
 personal = "cloud"`. Every other area goes to OpenRouter, and its prompt is
-built from context records and git logs, plus personal notes that say `share:
-cloud` themselves. Two guards cover every cloud prompt: text of a note matching
-`[privacy] local_only` never enters one, and a secret scan blocks the call.
+built from context records and git logs, plus personal notes: under "local"
+only those that say `share: cloud`. Two guards cover every cloud prompt: text
+of a note matching `[privacy] local_only` never enters one, and a secret scan
+blocks the call.
 A backend that is not configured or does not answer is skipped: the page is
 written either way.
 """
@@ -193,7 +194,7 @@ def _names(root: Path) -> dict[str, list[Path]]:
 class Citations:
     """Which context records may not be sent to a cloud model.
 
-    With `opted_in` (a personal area under `personal = "cloud"`) a cited note
+    With `opted_in` (`[privacy] personal = "cloud"`) a cited note
     need not say `share: cloud`; it only has to be readable, not excluded and not
     local_only. Otherwise it has to say so, and not be local_only.
 
@@ -325,7 +326,8 @@ def build_prompt(area: hq.Area, material: dict, citations: Citations) -> str | N
     date of today, so an unchanged area hashes the same tomorrow."""
     cfg = citations.cfg
     personal = is_local(area)
-    local = personal and cfg.privacy.personal == "local"
+    opted_in = cfg.privacy.personal == "cloud"
+    local = personal and not opted_in
     vault = cfg.personal.expanduser().resolve()
     lines = [
         f"Commit {c.date}: {c.subject}"
@@ -342,7 +344,7 @@ def build_prompt(area: hq.Area, material: dict, citations: Citations) -> str | N
     def may_send(path: Path) -> bool:
         if local:
             return True
-        return not is_local_only(path, cfg) and (personal or _shared(path))
+        return not is_local_only(path, cfg) and (opted_in or _shared(path))
 
     notes = sorted(
         (n for n in material["notes"] if may_send(n.path)),
@@ -406,7 +408,7 @@ def summarize(
     if not generate and not path.is_file():
         return ""
     by_name = {a.name: a for a in areas}
-    citations = {p: Citations(cfg, opted_in=p) for p in (True, False)}
+    citations = Citations(cfg, opted_in=cfg.privacy.personal == "cloud")
     down: dict[bool, str] = {}
     made = cached = 0
     with closing(_open_cache(path)) as db:
@@ -417,7 +419,7 @@ def summarize(
             personal = is_local(area)
             local = personal and cfg.privacy.personal == "local"
             material = sources.material[area.name]
-            prompt = build_prompt(area, material, citations[personal])
+            prompt = build_prompt(area, material, citations)
             if prompt is None:
                 continue
             model, call = _backend(cfg, local, personal)

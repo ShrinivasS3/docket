@@ -113,7 +113,7 @@ summaries. Cloud calls go to OpenRouter with the key in `OPENROUTER_API_KEY`.
 |---|---|---|
 | hub `personal` or kind `hobby`, `personal = "local"` | local Ollama at `localhost:11434` only | commits, records, ledger, plan step, note excerpts |
 | the same, `personal = "cloud"` | `[models] cloud` | the same, without `local_only` text and git logs of the personal vault |
-| every other area | `[hq] lab_model`, else `[models] cloud` | context records, git logs outside the personal vault, and notes with `share: cloud` |
+| every other area | `[hq] lab_model`, else `[models] cloud` | context records, git logs outside the personal vault, and notes: with `share: cloud` under `"local"`, any note under `"cloud"` |
 
 Two guards apply to every cloud prompt. Text of a personal note matching a
 `local_only` glob never enters one, even with `share: cloud`. A secret scan
@@ -123,8 +123,8 @@ prints the area and the rule, never the text. Every request asks OpenRouter for
 zero-data-retention endpoints (`"provider": {"zdr": true}`).
 
 A context record that cites a personal note without `share: cloud` keeps its text
-out of cloud prompts. For a personal area under `personal = "cloud"`, only a cited
-note that is `local_only`, excluded or missing does this. It still counts as an event. A citation is a `personal:`
+out of cloud prompts. Under `personal = "cloud"`, only a cited note that is
+`local_only`, excluded or missing does this. It still counts as an event. A citation is a `personal:`
 prefix or a personal-vault path in `origin`, `source` or `sources`, or a
 `[[wikilink]]` anywhere in the record that names a personal note and no context
 note. The same applies to a record that descends from such a record, followed

@@ -107,6 +107,18 @@ def test_lab_model_overrides_the_lab_side_only(cli, world, sent) -> None:
     assert models == {"Diary": "google/gemma-4-31b-it", "Alpha": "vendor/lab"}
 
 
+@pytest.mark.parametrize(("mode", "allowed"), [("local", False), ("cloud", True)])
+def test_lab_area_notes_follow_the_privacy_mode(cli, world, sent, mode, allowed):
+    world.areas.write_text(
+        "- {name: Alpha, kind: research, hub: lab, repo: alpha, "
+        "notes: ['plain*', 'Private/*']}\n"
+    )
+    _opt_in(world, mode)
+    _run(cli, world)
+    cloud = _text(_cloud(sent))
+    assert (SHARE in cloud) is allowed and PRIVATE not in cloud
+
+
 @pytest.mark.parametrize("mode", ["local", "cloud"])
 @pytest.mark.parametrize(
     ("origin", "sent_in_cloud_mode"),
