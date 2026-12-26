@@ -169,16 +169,17 @@ def test_page(cli, world) -> None:
     assert sorted(re.findall(r'data-name="([^"]+)"', page)) == sorted(
         _areas(cli, world)
     )
-    headings = re.findall(r"<h2>([^<]+)</h2>", page)
-    assert [h.split(" (")[0] for h in headings] == [
+    headings = re.findall(r"<h2>([^<]+)", page)
+    assert headings == [
         "Focus",
-        "Waiting on you",
-        "Today and this week",
-        "Hot",
-        "Warm",
-        "Upcoming",
-        "Stalled and Cold",
+        "Today",
+        "Timeline",
+        "Alpha",
+        "Running",
+        "Beta",
+        "Hermes",
     ]
+    assert "<script" not in page
     assert snapshot(world.context, world.personal, world.projects) == before
     assert cli("hq", "--areas", str(world.areas))[1].startswith("unchanged")
 

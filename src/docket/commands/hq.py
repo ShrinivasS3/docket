@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from docket import hq, hqpage, hqsum, hqweek
+from docket import hq, hqpage, hqsum, hqweek, timeline
 from docket.commands import focus
 from docket.config import Config, DocketError, Refused
 from docket.notes import today
@@ -91,19 +91,31 @@ def run_hq(
     report_line = hqsum.summarize(
         cfg, listed, built, sources, generate=summaries and not dry_run
     )
-    focused = hq.focus_view(sources, listed, built, focus.current(cfg, now))
+    held = focus.current(cfg, now)
+    focused = hq.focus_view(sources, listed, built, held)
+    dates = timeline.build(cfg, sources.records, held, now)
     if as_json:
         report = {
             "generated": now.isoformat(),
             "focus": focused,
             **dated,
             "areas": built,
+            "timeline": dates,
         }
         return json.dumps(report, indent=2)
     target = _outside_vaults(cfg, cfg.hq.output or _hub_dir(cfg) / "HQ.html")
     if dry_run:
         head = f"[dry-run] would write {target}"
     else:
-        changed = hqpage.write_page(target, hqpage.render(built, dated, focused, now))
+        page = hqpage.render(
+            built,
+            dated,
+            focused,
+            dates,
+            hq.project_cards(sources, listed, built),
+            hq.hermes_card(sources),
+            now,
+        )
+        changed = hqpage.write_page(target, page)
         head = f"{'wrote' if changed else 'unchanged'}  {target}"
     return "\n".join([head, *_table(built), *filter(None, [report_line])])

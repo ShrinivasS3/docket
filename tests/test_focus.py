@@ -126,8 +126,10 @@ def test_hq_holds_focus_next_step_and_gate(projects, cli, repo, monkeypatch):
     assert cli("hq")[0] == 0
     assert snapshot(*vault.roots) == before  # hq only reads the vaults
     page = (vault.root / "hub" / "HQ.html").read_text()
-    assert page.index("<h2>Focus</h2>") < page.index("<h2>Waiting on you</h2>")
-    assert "Next: wire it up" in page and "Gate: beats the baseline" in page
+    assert page.index("<h2>Focus</h2>") < page.index("<h2>Today</h2>")
+    assert (
+        "<b>Next:</b> wire it up" in page and "<b>Gate:</b> beats the baseline" in page
+    )
 
 
 def test_focus_is_not_an_event_or_a_project(projects, cli):
