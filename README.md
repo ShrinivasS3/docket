@@ -83,6 +83,20 @@ The rest of the page is dated. A week is Monday to Sunday.
   deadlines of this week or already missed
 - **Upcoming**: deadlines, term start and exams after this week, up to 30 days
 
+`--json` also holds `timeline`, one item per dated piece of open work: pending
+`deadlines.yaml` entries, open or overdue gates with a `gate_date`, and focus
+roles with an `--until`. Each has `id`, `title`, `kind` (`deadline`, `gate`,
+`focus`), `type`, `course`, `project` (the first of `for`), `start`, `due`,
+`start_source` and `overdue`.
+
+A deadline entry may set `start` (YYYY-MM-DD), `type` (`deadline` (default),
+`assignment`, `exam`, `meeting`, `other`) and `course` (free text). `docket
+check` fails on a bad `date` or `start` and on an unknown `type`. The start of
+an item is its `start` field (`start_source: field`), else the date of the first
+context commit that added the entry or gate record (`git`), else nothing
+(`none`). Entries are matched across commits by `venue`, so renaming one resets
+its start. A focus item starts on the day the role was set.
+
 `schedule.yaml` is optional:
 
     term:
