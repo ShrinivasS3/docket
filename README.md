@@ -14,7 +14,7 @@ markers.
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `state`, `idea new`,
 `idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
 `config check`, `index`, `run record`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
-`inbox`, `hq`.
+`inbox`, `hq`, `guard`, `paper add|list|mark`, `focus set|show`.
 
 ## docket hq
 
@@ -42,14 +42,24 @@ will not overwrite a draft you changed.
 An area's events are:
 
 - commits on any branch of its repos, except those with an `Attended: false`
-  trailer. `folders` count the same way, by commits that touch them
-- the `created` and `verdict_date` of records that link its anchor
+  trailer and those that only did housekeeping (below). `folders` count the same
+  way, by commits that touch them
+- the `created` and `verdict_date` of records that link its anchor, papers
+  excepted
 - for each matching personal note, the dates of the commits that changed it, its
   `created`, `date` and `updated` fields (not future ones), and the modification
   date of an uncommitted edit.
   Autocommits count here because they are the only history of hand edits. A
   commit touching more than 20 files is an import or restructure and counts for
   nothing. Excluded notes (`docket: false`, `.docketignore`) never count
+
+A commit whose changed files all match `[hq] ignore_paths` is housekeeping. It is
+not an event, `docket state` does not list it and no summary prompt holds it. A
+commit that also changes another file counts. A merge is judged by what it brought
+in. Patterns use `.docketignore` syntax; `[]` counts every commit.
+
+    [hq]
+    ignore_paths = ["AGENTS.md", "CLAUDE.md", ".docket.toml", ".gitignore"]  # default
 
 | status | rule |
 |---|---|
@@ -61,6 +71,9 @@ An area's events are:
 "Where to begin" is the first of: an open handoff to `local`, an open question
 for you, the next unchecked `- [ ]` in `IMPLEMENTATION_PLAN.md`, the first open
 question of the latest chat. With none of these it is the active idea's gate.
+
+The page starts with the two focus roles (`docket focus`), each with its next step
+by the rule above and its open gate. `--json` holds the same under `focus`.
 
 The rest of the page is dated. A week is Monday to Sunday.
 
@@ -136,6 +149,58 @@ quote pasted into a record with no citation is not detected.
 the `__DOCKET__` path and load it yourself. launchd does not inherit your shell
 environment, so without the key in the installed copy only the local summaries
 are made.
+
+## docket guard
+
+    docket guard [<tip>] [--since <sha>] [--remote <name>] [--repo <path>] [--denylist <path>]
+
+Fails when the commits a push would publish hold a string from
+`~/.docket/denylist.txt`: one plain string or regex per line, `#` for comments,
+case ignored. It scans every commit that no remote has, not the net diff: added
+lines, commit messages and file names. A finding names the commit, file and line,
+never the matched text. Exit 1 means blocked; exit 2 means it could not scan, and
+a missing denylist is one such case. It does not scan branch or tag names, tag
+messages, or pull request text.
+
+The denylist is local and must never be committed. Create it, then install the
+hook in each repo you want guarded, from that repo's root:
+
+    mkdir -p ~/.docket && touch ~/.docket/denylist.txt
+    install -m 755 <docket>/contrib/pre-push "$(git rev-parse --git-path hooks)/pre-push"
+
+The hook calls the `docket` on your `PATH`; set `DOCKET` to use another one.
+`git push --no-verify` skips it.
+
+## docket paper
+
+    docket paper add --url <u> --title <t> --project <Anchor> [--idea <id>]
+                     [--why "<one line>"] [--harness <h>] [--model <m>]
+                     [--unattended] [--dry-run]
+    docket paper list [--project <Anchor>] [--status unread|read|skipped]
+    docket paper mark <P-id> read|skipped
+
+`add` writes `paper-P<NNNN>-<slug>.md`, status `Unread`, with `--why` and the URL
+as its body, so `recall` finds it after the next `docket index`. A paper is filed
+once across all projects: a second `add` with the same URL, arXiv id or DOI exits
+1 and writes nothing. The ids are read from the URL only, so an arXiv page and the
+publisher's page of one paper count as two. `state` lists the three newest unread
+papers of a project. A paper record is not an `hq` event.
+
+## docket focus
+
+    docket focus set <project> --role primary|secondary [--until YYYY-MM-DD]
+                     --reason "<text>" [--unattended] [--dry-run]
+    docket focus show [--json]
+
+At most one project is primary and one secondary. A new primary moves the old one
+to secondary, with its date, and the old secondary is parked. A new secondary
+parks the old one. Parked here means only that it holds no role. `--until` is the
+last day of the role; after it the role reads "choose next" until you `set` it. A
+primary whose date has passed is parked and leaves the secondary in place.
+
+`<project>` is a project anchor or an area name. The roles live in one record,
+`focus-F<NNNN>-weekly-focus.md`, which gains a dated line with its reason at every
+change. `show` and `hq` only read.
 
 ## docket run record
 
@@ -332,14 +397,14 @@ after `docket index`.
 
 ## Handoffs, questions and the inbox
 
-    docket handoff new --to local|web|cc --from local|web|cc --project <Anchor>
+    docket handoff new --to local|web|cc|hermes --from local|web|cc|hermes --project <Anchor>
                        --title <t> --file <body.md> [--origin <ref>]
                        --harness <h> --model <m>
     docket handoff take <H-id> --by <harness>/<model>
     docket handoff done <H-id> --result <commit, chat id or handoff id>
     docket question new --project <Anchor> --for me|claude --text <q>
     docket question done <Q-id> --answer <ref>
-    docket inbox --to local|web|cc [--project <Anchor>] [--json]
+    docket inbox --to local|web|cc|hermes [--project <Anchor>] [--json]
 
 A handoff moves `Open` -> `Taken` -> `Done`. `take` is the claim: take it before
 you act, and if it exits 1, someone else has it. A refused move changes nothing.

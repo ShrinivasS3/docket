@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from docket import hq
+from docket.config import load_config
+from docket.hqsum import Citations, build_prompt
 
 from .conftest import TODAY, Git, days_ago, make_repo, snapshot
 
@@ -169,6 +171,7 @@ def test_page(cli, world) -> None:
     )
     headings = re.findall(r"<h2>([^<]+)</h2>", page)
     assert [h.split(" (")[0] for h in headings] == [
+        "Focus",
         "Waiting on you",
         "Today and this week",
         "Hot",
@@ -232,3 +235,67 @@ def test_no_stdin(world) -> None:
     finally:
         proc.kill()
         proc.stdin.close()
+
+
+def test_housekeeping_commits_are_not_events(cli, vault) -> None:
+    repo = make_repo(vault.projects, vault.root, "gamma", project_id="gamma")
+    _commit(repo, repo.path / "work.txt", "w", 6)
+    _commit(repo, repo.path / "AGENTS.md", "stanza", 1)
+    _commit(repo, repo.path / "sub" / "CLAUDE.md", "stanza", 1)
+    areas = vault.root / "areas.yaml"
+    areas.write_text("- {name: Gamma, kind: research, hub: lab, repo: gamma}\n")
+    vault.areas = areas
+
+    gamma = _areas(cli, vault)["Gamma"]
+    assert gamma["left_off"]["commit"]["subject"] == "work"
+    assert gamma["last_event"] == days_ago(6).isoformat()
+    code, out, _ = cli("state", "gamma", "--json")
+    assert code == 0
+    assert [c["subject"] for c in json.loads(out)["commits"]] == ["work", "init"]
+
+    cfg = load_config(vault.config)
+    sources = hq.Sources(cfg, TODAY)
+    hq.build(sources, hq.load_areas(areas))
+    prompt = build_prompt(
+        hq.load_areas(areas)[0], sources.material["Gamma"], Citations(cfg)
+    )
+    assert "Commit" in prompt and "AGENTS" not in prompt and "CLAUDE" not in prompt
+
+
+def test_mixed_merge_and_folder_commits(vault) -> None:
+    repo = make_repo(vault.projects, vault.root, "gamma")
+    ignore = load_config(vault.config).hq.ignore_paths
+
+    def subjects(pathspec: str = "") -> list[str]:
+        return sorted(c.subject for c in hq.commits(repo.path, pathspec, ignore=ignore))
+
+    (repo.path / "AGENTS.md").write_text("a")
+    _commit(repo, repo.path / "mixed.txt", "m", 5)
+    repo("checkout", "-q", "-b", "side")
+    _commit(repo, repo.path / ".gitignore", "x", 4)
+    repo("checkout", "-q", "main")
+    repo("merge", "-q", "--no-ff", "-m", "merge-housekeeping", "side",
+         date=days_ago(3))  # fmt: skip
+    repo("commit", "-q", "--allow-empty", "-m", "empty", date=days_ago(3))
+    assert subjects() == ["empty", "init", "mixed"]
+
+    # renaming real work to a housekeeping name is still work
+    repo("mv", "mixed.txt", ".docket.toml")
+    repo("commit", "-q", "-m", "renamed", date=days_ago(2))
+    assert "renamed" in subjects()
+
+    # a commit under a folder is judged by everything it changed
+    (repo.path / "sub").mkdir()
+    (repo.path / "sub" / "AGENTS.md").write_text("a")
+    _commit(repo, repo.path / "outside.txt", "o", 1)
+    assert subjects("sub") == ["outside"]
+
+
+def test_ignore_paths_config(cli, vault) -> None:
+    repo = make_repo(vault.projects, vault.root, "gamma", project_id="gamma")
+    _commit(repo, repo.path / "AGENTS.md", "stanza", 1)
+    with vault.config.open("a") as fh:
+        fh.write("\n[hq]\nignore_paths = []\n")
+    code, out, _ = cli("state", "gamma", "--json")
+    assert code == 0
+    assert json.loads(out)["commits"][0]["subject"] == "AGENTS"

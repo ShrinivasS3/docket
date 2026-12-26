@@ -180,7 +180,27 @@ def _week(week: dict) -> str:
     return parts or "<p class=muted>Nothing.</p>"
 
 
-def render(areas: list[dict], dated: dict, now: dt.date) -> str:
+def _focus(focus: dict) -> str:
+    rows = []
+    for role, held in focus.items():
+        if not held["project"]:
+            ran = held["ran_out"]
+            why = _muted(f"{ran['project']} ran out {ran['until']}") if ran else ""
+            rows.append(f"<dt>{role.title()}</dt><dd>choose next{why}</dd>")
+            continue
+        until = f"until {held['until']}, " if held["until"] else ""
+        text = f'<span class="name">{esc(held["project"])}</span>'
+        text += _muted(until + held["reason"])
+        if begin := held["next"]:
+            source = "" if begin["source"] == "gate" else _muted(begin["source"])
+            text += f"<br>Next: {esc(begin['text'])}{source}"
+        if gate := held["gate"]:
+            text += f"<br>Gate: {esc(gate['text'])}{_muted(gate['id'])}"
+        rows.append(f"<dt>{role.title()}</dt><dd>{text}</dd>")
+    return f"<dl>{''.join(rows)}</dl>"
+
+
+def render(areas: list[dict], dated: dict, focus: dict, now: dt.date) -> str:
     def cards(*statuses: str) -> str:
         found = [_card(a) for a in areas if a["status"] in statuses]
         return "".join(found) or "<p class=muted>None.</p>"
@@ -200,6 +220,7 @@ def render(areas: list[dict], dated: dict, now: dt.date) -> str:
 <p class=muted>Generated {now.isoformat()} by <code>docket hq</code>. Read-only.</p>
 <div class="bar"><input id="q" type="search" placeholder="Search" aria-label="Search">
 {_select("kind", "All kinds", kinds)}{_select("hub", "All hubs", hubs)}</div>
+<section><h2>Focus</h2>{_focus(focus)}</section>
 <section><h2>Waiting on you</h2>{_waiting(dated["waiting"])}</section>
 <section><h2>Today and this week</h2>{_week(dated["week"])}</section>
 <section><h2>Hot</h2>{cards("hot")}</section>

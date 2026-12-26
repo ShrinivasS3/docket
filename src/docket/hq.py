@@ -167,12 +167,27 @@ def _log(repo: Path, *args: str) -> str:
         return ""  # unborn HEAD
 
 
-def commits(repo: Path, pathspec: str = "") -> list[Commit]:
-    """Commits on any branch, without the ones no human stood behind."""
+def _housekeeping(files: list[str], patterns: tuple[str, ...]) -> bool:
+    """Whether every changed file matches, in .docketignore syntax. An empty
+    commit changes nothing, so it matches nothing."""
+    root = Path("/")
+    return bool(files) and all(ignored(root / f, root, patterns) for f in files)
+
+
+def commits(
+    repo: Path, pathspec: str = "", *, ignore: tuple[str, ...] = ()
+) -> list[Commit]:
+    """Commits on any branch, without the ones no human stood behind and the
+    ones whose changed files all match `ignore`."""
     out = _log(
         repo,
-        "--format=%H%x00%ct%x00%cs%x00%(trailers:key=Attended,valueonly,"
-        "separator=%x2C)%x00%s%x1e",
+        "--format=%x1e%H%x00%ct%x00%cs%x00%(trailers:key=Attended,valueonly,"
+        "separator=%x2C)%x00%s%x00",
+        "--name-only",
+        # every file the commit changed, also when a pathspec picked the commit
+        "--full-diff",
+        "--no-renames",  # a rename away from real work must show both names
+        "--diff-merges=first-parent",  # a merge changes what it brought in
         "--branches",
         "--remotes",
         "HEAD",
@@ -182,9 +197,11 @@ def commits(repo: Path, pathspec: str = "") -> list[Commit]:
     found = []
     for chunk in out.split("\x1e"):
         parts = chunk.strip("\n").split("\0")
-        if len(parts) != 5 or "false" in parts[3].lower():
+        if len(parts) != 6 or "false" in parts[3].lower():
             continue
-        sha, stamp, day, _, subject = parts
+        sha, stamp, day, _, subject, names = parts
+        if _housekeeping([n for n in names.split("\n") if n], ignore):
+            continue
         found.append(Commit(sha, int(stamp), to_date(day), subject, repo))
     return found
 
@@ -239,7 +256,7 @@ class Sources:
 
     def commits(self, repo: Path) -> list[Commit]:
         if repo not in self._commits:
-            self._commits[repo] = commits(repo)
+            self._commits[repo] = commits(repo, ignore=self.cfg.hq.ignore_paths)
         return self._commits[repo]
 
     @cached_property
@@ -338,7 +355,11 @@ def _folder_events(
                 for day in days
             ]
         else:
-            found += commits(top, path.relative_to(top).as_posix())
+            found += commits(
+                top,
+                path.relative_to(top).as_posix(),
+                ignore=sources.cfg.hq.ignore_paths,
+            )
     return found, loose
 
 
@@ -443,6 +464,7 @@ def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
     record_dates = [
         when
         for record in records
+        if record.category != "Papers"  # a paper found is not work done
         for key in ("created", "verdict_date")
         if (when := to_date(record.fields.get(key)))
     ]
@@ -531,6 +553,41 @@ def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
     }
 
 
+def focus_view(
+    sources: Sources, areas: list[Area], built: list[dict], focus: dict
+) -> dict:
+    """Both focus roles, each with its project's next step (the card's "Where to
+    begin") and its open gate. `focus` is what docket focus holds now."""
+    found = {}
+    for role in ("primary", "secondary"):
+        entry = dict(focus[role], next=None, gate=None)
+        if name := entry["project"]:
+            wanted = name.casefold()
+            area = next(
+                (
+                    a
+                    for a in areas
+                    if wanted in (a.anchor.casefold(), a.name.casefold())
+                ),
+                None,
+            )
+            anchor = area.anchor if area else name
+            gated = [
+                r
+                for r in sources.records
+                if anchor and _links(r, anchor) and _open_gate(r)
+            ]
+            if idea := pick_idea(gated, None):
+                gate = fm.get_field(idea.fields, "gate")
+                entry["gate"] = {"id": idea.docket_id, "text": gate}
+            if area:
+                entry["next"] = next(
+                    b["begin"] for b in built if b["name"] == area.name
+                )
+        found[role] = entry
+    return found
+
+
 def build(sources: Sources, areas: list[Area]) -> list[dict]:
     """Every area, hottest first, then most recently worked."""
     now = sources.now
@@ -544,10 +601,10 @@ def build(sources: Sources, areas: list[Area]) -> list[dict]:
 # Zero-byte notes that name a category or a status, not a project.
 _VOCABULARY = frozenset(
     [
-        "chats", "completed", "done", "falsified", "findings", "gotchas",
+        "chats", "completed", "done", "falsified", "findings", "focus", "gotchas",
         "handoffs", "ideas", "in progress", "open", "papers", "parked",
-        "questions", "retracted", "reviving", "runs", "superseded", "taken",
-        "threads",
+        "questions", "read", "retracted", "reviving", "runs", "skipped",
+        "superseded", "taken", "threads", "unread",
     ]
 )  # fmt: skip
 
