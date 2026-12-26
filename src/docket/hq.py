@@ -24,7 +24,9 @@ from docket import gitinfo
 from docket.commands.brief import LEDGERS, _run_row, pick_idea
 from docket.commands.chat import sections
 from docket.commands.inbox import age_key
+from docket.commands.paper import newest_first
 from docket.config import Config, DocketError
+from docket.decision import decision_line, last_decision
 from docket.notes import (
     Record,
     hidden,
@@ -586,6 +588,61 @@ def focus_view(
                 )
         found[role] = entry
     return found
+
+
+ACTIVE = ("hot", "warm")  # statuses that get a card of their own
+HERMES_PAPERS = 5
+
+
+def _ref(record: Record) -> dict:
+    return {
+        "id": record.docket_id or record.path.stem,
+        "title": record.title,
+        "path": str(record.path),
+    }
+
+
+def project_cards(
+    sources: Sources, areas: list[Area], built: list[dict]
+) -> dict[str, dict]:
+    """By area name, for the active areas: the last decision, the ideas still
+    open and the unread papers of the records that link its anchor."""
+    anchors = {a.name: a.anchor for a in areas}
+    found = {}
+    for area in built:
+        if area["status"] not in ACTIVE:
+            continue
+        anchor = anchors[area["name"]]
+        mine = [r for r in sources.records if anchor and _links(r, anchor)]
+        decision = last_decision(mine)
+        ideas = [
+            r
+            for r in mine
+            if r.category == "Ideas"
+            and r.status == "In Progress"
+            and fm.get_field(r.fields, "verdict") in (None, "", "pending")
+        ]
+        unread = [r for r in mine if r.category == "Papers" and r.status == "Unread"]
+        found[area["name"]] = {
+            "decision": decision_line(decision, 160) if decision else None,
+            "ideas": [_ref(r) for r in newest_first(ideas)],
+            "papers": [_ref(r) for r in newest_first(unread)],
+        }
+    return found
+
+
+def hermes_card(sources: Sources) -> dict:
+    """Jobs handed to hermes and not finished, and the newest papers."""
+    jobs = [
+        r
+        for r in open_items(sources.records, "Handoffs")
+        if fm.get_field(r.fields, "to") == "hermes"
+    ]
+    papers = newest_first([r for r in sources.records if r.category == "Papers"])
+    return {
+        "jobs": [dict(_ref(r), status=r.status) for r in jobs],
+        "papers": [dict(_ref(r), status=r.status) for r in papers[:HERMES_PAPERS]],
+    }
 
 
 def build(sources: Sources, areas: list[Area]) -> list[dict]:

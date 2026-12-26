@@ -72,16 +72,24 @@ in. Patterns use `.docketignore` syntax; `[]` counts every commit.
 for you, the next unchecked `- [ ]` in `IMPLEMENTATION_PLAN.md`, the first open
 question of the latest chat. With none of these it is the active idea's gate.
 
-The page starts with the two focus roles (`docket focus`), each with its next step
-by the rule above and its open gate. `--json` holds the same under `focus`.
+The page is a grid of cards that falls to one column below 700 px. It is HTML,
+CSS and inline SVG, with no script.
 
-The rest of the page is dated. A week is Monday to Sunday.
+- **Focus**: the two focus roles (`docket focus`), each with its next step by the
+  rule above and its open gate. `--json` holds the same under `focus`.
+- **Today**: habits due, unchecked PI actions, questions for you, open handoffs,
+  and term and exam dates of the next 30 days
+- **Timeline**: one week back to eight weeks ahead, one row per item of
+  `timeline` (below), grouped by project. A bar runs from start to due. A filled
+  diamond has no start. A hollow diamond was committed after its due date.
+  Overdue items are orange. Items due before the window fold into one "N older
+  overdue" row per project. Later and undated items fold into lists below.
+- **One card per hot or warm area**: where to begin, last decision, open ideas,
+  unread papers
+- **Hermes**: handoffs to `hermes` not yet done, and the newest papers
+- **Stalled and cold** areas, folded
 
-- **Waiting on you**: the open handoffs, questions for you and overdue gates
-  that `brief --hub` counts
-- **Today and this week**: habits due, unchecked PI actions, and pending
-  deadlines of this week or already missed
-- **Upcoming**: deadlines, term start and exams after this week, up to 30 days
+A week is Monday to Sunday.
 
 `--json` also holds `timeline`, one item per dated piece of open work: pending
 `deadlines.yaml` entries, open or overdue gates with a `gate_date`, and focus
