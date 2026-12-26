@@ -262,6 +262,18 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("id")
     q.add_argument("status", choices=("read", "skipped"))
 
+    p = sub.add_parser("focus", help="the week's primary and secondary project")
+    focus_sub = p.add_subparsers(dest="focus_command", required=True)
+    q = focus_sub.add_parser("set", help="give a project a role")
+    q.add_argument("project", help="project anchor or area name")
+    q.add_argument("--role", required=True, choices=("primary", "secondary"))
+    q.add_argument("--until", metavar="YYYY-MM-DD", help="last day of the role")
+    q.add_argument("--reason", required=True)
+    q.add_argument("--unattended", action="store_true", help=unattended_help)
+    q.add_argument("--dry-run", action="store_true")
+    q = focus_sub.add_parser("show", help="both roles as of today")
+    q.add_argument("--json", action="store_true", help="print results as JSON")
+
     p = sub.add_parser("run", help="experiment runs")
     run_sub = p.add_subparsers(dest="run_command", required=True)
     q = run_sub.add_parser("record", help="append one metric row to the repo's ledger")
@@ -615,6 +627,24 @@ def dispatch(args: argparse.Namespace) -> int:
                     why=args.why,
                     harness=args.harness,
                     model=args.model,
+                    unattended=args.unattended,
+                    dry_run=args.dry_run,
+                )
+            )
+        return 0
+    if args.command == "focus":
+        from docket.commands import focus
+
+        if args.focus_command == "show":
+            print(focus.run_focus_show(cfg, as_json=args.json))
+        else:
+            print(
+                focus.run_focus_set(
+                    cfg,
+                    args.project,
+                    role=args.role,
+                    reason=args.reason,
+                    until=args.until,
                     unattended=args.unattended,
                     dry_run=args.dry_run,
                 )

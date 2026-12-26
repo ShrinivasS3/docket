@@ -14,7 +14,7 @@ markers.
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `state`, `idea new`,
 `idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
 `config check`, `index`, `run record`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
-`inbox`, `hq`, `guard`, `paper add|list|mark`.
+`inbox`, `hq`, `guard`, `paper add|list|mark`, `focus set|show`.
 
 ## docket hq
 
@@ -71,6 +71,9 @@ in. Patterns use `.docketignore` syntax; `[]` counts every commit.
 "Where to begin" is the first of: an open handoff to `local`, an open question
 for you, the next unchecked `- [ ]` in `IMPLEMENTATION_PLAN.md`, the first open
 question of the latest chat. With none of these it is the active idea's gate.
+
+The page starts with the two focus roles (`docket focus`), each with its next step
+by the rule above and its open gate. `--json` holds the same under `focus`.
 
 The rest of the page is dated. A week is Monday to Sunday.
 
@@ -182,6 +185,22 @@ once across all projects: a second `add` with the same URL, arXiv id or DOI exit
 1 and writes nothing. The ids are read from the URL only, so an arXiv page and the
 publisher's page of one paper count as two. `state` lists the three newest unread
 papers of a project. A paper record is not an `hq` event.
+
+## docket focus
+
+    docket focus set <project> --role primary|secondary [--until YYYY-MM-DD]
+                     --reason "<text>" [--unattended] [--dry-run]
+    docket focus show [--json]
+
+At most one project is primary and one secondary. A new primary moves the old one
+to secondary, with its date, and the old secondary is parked. A new secondary
+parks the old one. Parked here means only that it holds no role. `--until` is the
+last day of the role; after it the role reads "choose next" until you `set` it. A
+primary whose date has passed is parked and leaves the secondary in place.
+
+`<project>` is a project anchor or an area name. The roles live in one record,
+`focus-F<NNNN>-weekly-focus.md`, which gains a dated line with its reason at every
+change. `show` and `hq` only read.
 
 ## docket run record
 

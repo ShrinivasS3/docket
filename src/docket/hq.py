@@ -553,6 +553,41 @@ def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
     }
 
 
+def focus_view(
+    sources: Sources, areas: list[Area], built: list[dict], focus: dict
+) -> dict:
+    """Both focus roles, each with its project's next step (the card's "Where to
+    begin") and its open gate. `focus` is what docket focus holds now."""
+    found = {}
+    for role in ("primary", "secondary"):
+        entry = dict(focus[role], next=None, gate=None)
+        if name := entry["project"]:
+            wanted = name.casefold()
+            area = next(
+                (
+                    a
+                    for a in areas
+                    if wanted in (a.anchor.casefold(), a.name.casefold())
+                ),
+                None,
+            )
+            anchor = area.anchor if area else name
+            gated = [
+                r
+                for r in sources.records
+                if anchor and _links(r, anchor) and _open_gate(r)
+            ]
+            if idea := pick_idea(gated, None):
+                gate = fm.get_field(idea.fields, "gate")
+                entry["gate"] = {"id": idea.docket_id, "text": gate}
+            if area:
+                entry["next"] = next(
+                    b["begin"] for b in built if b["name"] == area.name
+                )
+        found[role] = entry
+    return found
+
+
 def build(sources: Sources, areas: list[Area]) -> list[dict]:
     """Every area, hottest first, then most recently worked."""
     now = sources.now
@@ -566,7 +601,7 @@ def build(sources: Sources, areas: list[Area]) -> list[dict]:
 # Zero-byte notes that name a category or a status, not a project.
 _VOCABULARY = frozenset(
     [
-        "chats", "completed", "done", "falsified", "findings", "gotchas",
+        "chats", "completed", "done", "falsified", "findings", "focus", "gotchas",
         "handoffs", "ideas", "in progress", "open", "papers", "parked",
         "questions", "read", "retracted", "reviving", "runs", "skipped",
         "superseded", "taken", "threads", "unread",

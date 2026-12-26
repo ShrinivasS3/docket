@@ -171,6 +171,7 @@ def test_page(cli, world) -> None:
     )
     headings = re.findall(r"<h2>([^<]+)</h2>", page)
     assert [h.split(" (")[0] for h in headings] == [
+        "Focus",
         "Waiting on you",
         "Today and this week",
         "Hot",
