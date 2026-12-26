@@ -14,7 +14,7 @@ markers.
 Commands in v0: `init`, `capture`, `gotcha`, `recall`, `brief`, `state`, `idea new`,
 `idea import`, `idea verdict`, `idea show`, `dash`, `list`, `check`, `identity`,
 `config check`, `index`, `run record`, `thread new|close`, `chat save`, `handoff new|take|done`, `question new|done`,
-`inbox`, `hq`, `guard`.
+`inbox`, `hq`, `guard`, `paper add|list|mark`.
 
 ## docket hq
 
@@ -44,7 +44,8 @@ An area's events are:
 - commits on any branch of its repos, except those with an `Attended: false`
   trailer and those that only did housekeeping (below). `folders` count the same
   way, by commits that touch them
-- the `created` and `verdict_date` of records that link its anchor
+- the `created` and `verdict_date` of records that link its anchor, papers
+  excepted
 - for each matching personal note, the dates of the commits that changed it, its
   `created`, `date` and `updated` fields (not future ones), and the modification
   date of an uncommitted edit.
@@ -166,6 +167,21 @@ hook in each repo you want guarded, from that repo's root:
 
 The hook calls the `docket` on your `PATH`; set `DOCKET` to use another one.
 `git push --no-verify` skips it.
+
+## docket paper
+
+    docket paper add --url <u> --title <t> --project <Anchor> [--idea <id>]
+                     [--why "<one line>"] [--harness <h>] [--model <m>]
+                     [--unattended] [--dry-run]
+    docket paper list [--project <Anchor>] [--status unread|read|skipped]
+    docket paper mark <P-id> read|skipped
+
+`add` writes `paper-P<NNNN>-<slug>.md`, status `Unread`, with `--why` and the URL
+as its body, so `recall` finds it after the next `docket index`. A paper is filed
+once across all projects: a second `add` with the same URL, arXiv id or DOI exits
+1 and writes nothing. The ids are read from the URL only, so an arXiv page and the
+publisher's page of one paper count as two. `state` lists the three newest unread
+papers of a project. A paper record is not an `hq` event.
 
 ## docket run record
 
@@ -362,14 +378,14 @@ after `docket index`.
 
 ## Handoffs, questions and the inbox
 
-    docket handoff new --to local|web|cc --from local|web|cc --project <Anchor>
+    docket handoff new --to local|web|cc|hermes --from local|web|cc|hermes --project <Anchor>
                        --title <t> --file <body.md> [--origin <ref>]
                        --harness <h> --model <m>
     docket handoff take <H-id> --by <harness>/<model>
     docket handoff done <H-id> --result <commit, chat id or handoff id>
     docket question new --project <Anchor> --for me|claude --text <q>
     docket question done <Q-id> --answer <ref>
-    docket inbox --to local|web|cc [--project <Anchor>] [--json]
+    docket inbox --to local|web|cc|hermes [--project <Anchor>] [--json]
 
 A handoff moves `Open` -> `Taken` -> `Done`. `take` is the claim: take it before
 you act, and if it exits 1, someone else has it. A refused move changes nothing.

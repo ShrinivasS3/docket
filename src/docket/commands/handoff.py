@@ -11,7 +11,7 @@ from docket.notes import Record, load_records, next_number, slugify, today
 
 CATEGORY = "Handoffs"
 ID_PREFIX = "H"
-HARNESSES = ("local", "web", "cc")
+HARNESSES = ("local", "web", "cc", "hermes")
 
 
 def _origin(cfg: Config, records: list[Record], ref: str) -> str:

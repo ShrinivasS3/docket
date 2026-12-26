@@ -464,6 +464,7 @@ def build_area(area: Area, sources: Sources, now: dt.date) -> dict:
     record_dates = [
         when
         for record in records
+        if record.category != "Papers"  # a paper found is not work done
         for key in ("created", "verdict_date")
         if (when := to_date(record.fields.get(key)))
     ]
@@ -567,8 +568,8 @@ _VOCABULARY = frozenset(
     [
         "chats", "completed", "done", "falsified", "findings", "gotchas",
         "handoffs", "ideas", "in progress", "open", "papers", "parked",
-        "questions", "retracted", "reviving", "runs", "superseded", "taken",
-        "threads",
+        "questions", "read", "retracted", "reviving", "runs", "skipped",
+        "superseded", "taken", "threads", "unread",
     ]
 )  # fmt: skip
 

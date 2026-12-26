@@ -25,6 +25,7 @@ from docket.commands.brief import (
     standing_claim,
 )
 from docket.commands.idea import _summary_of
+from docket.commands.paper import newest_first
 from docket.config import Config
 from docket.decision import Decision, decision_line, last_decision
 from docket.hq import commits
@@ -34,6 +35,7 @@ BUDGET_CHARS = 3000
 IDEAS = 8
 COMMITS = 5
 GOTCHAS = 3
+PAPERS = 3
 DEADLINES = 3
 _NO_CLIP = 10**9
 
@@ -108,6 +110,9 @@ def gather(cfg: Config, name: str) -> dict:
                        r.docket_id or ""),
         reverse=True,
     )  # fmt: skip
+    unread = newest_first(
+        [r for r in mine if r.category == "Papers" and r.status == "Unread"]
+    )
     decision = last_decision(mine)
     if decision:
         decision = {**asdict(decision), "date": decision.date.isoformat()}
@@ -127,6 +132,15 @@ def gather(cfg: Config, name: str) -> dict:
         "questions": [
             {"id": r.docket_id, "for": fm.get_field(r.fields, "for"), "title": r.title}
             for r in _waiting(mine, "Questions")
+        ],
+        "papers_total": len(unread),
+        "papers": [
+            {
+                "id": r.docket_id,
+                "title": r.title,
+                "url": fm.get_field(r.fields, "url"),
+            }
+            for r in unread[:PAPERS]
         ],
         "commits": _commits(repo, cfg.hq.ignore_paths),
         "gotchas": [{"id": r.docket_id, "title": r.title} for r in newest[:GOTCHAS]],
@@ -194,6 +208,11 @@ def render(data: dict, fit: tuple[int, int, int, int, int]) -> str:
             ],
             len(data[key]) - limit,
         )
+    lines += _block(
+        "Unread papers",
+        [f"{p['id']} {_clip(p['title'], title_w + 12)}" for p in data["papers"]],
+        data["papers_total"] - len(data["papers"]),
+    )
     lines += _block(
         "Newest commits",
         [f"{c['date']} {_clip(c['subject'], title_w + 12)}" for c in data["commits"]],

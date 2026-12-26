@@ -191,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--dry-run", action="store_true")
 
-    harnesses = ("local", "web", "cc")
+    harnesses = ("local", "web", "cc", "hermes")
     unattended_help = "record attended: false — for scheduled and autonomous writers"
 
     p = sub.add_parser("handoff", help="work passed between harnesses")
@@ -242,6 +242,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--repo", default=".", help="default: the current directory")
     p.add_argument("--denylist", metavar="PATH", help="default: ~/.docket/denylist.txt")
+
+    p = sub.add_parser("paper", help="papers to read")
+    paper_sub = p.add_subparsers(dest="paper_command", required=True)
+    q = paper_sub.add_parser("add", help="file an unread paper")
+    q.add_argument("--url", required=True)
+    q.add_argument("--title", required=True)
+    q.add_argument("--project", required=True, help="project anchor name")
+    q.add_argument("--idea", metavar="ID", help="an idea's docket_id")
+    q.add_argument("--why", help="one line; recall searches it")
+    q.add_argument("--harness")
+    q.add_argument("--model")
+    q.add_argument("--unattended", action="store_true", help=unattended_help)
+    q.add_argument("--dry-run", action="store_true")
+    q = paper_sub.add_parser("list", help="papers, newest first")
+    q.add_argument("--project", metavar="ANCHOR")
+    q.add_argument("--status", help="unread, read or skipped")
+    q = paper_sub.add_parser("mark", help="mark a paper read or skipped")
+    q.add_argument("id")
+    q.add_argument("status", choices=("read", "skipped"))
 
     p = sub.add_parser("run", help="experiment runs")
     run_sub = p.add_subparsers(dest="run_command", required=True)
@@ -577,6 +596,29 @@ def dispatch(args: argparse.Namespace) -> int:
         from docket.commands.inbox import run_inbox
 
         print(run_inbox(cfg, to=args.to, project=args.project, as_json=args.json))
+        return 0
+    if args.command == "paper":
+        from docket.commands import paper
+
+        if args.paper_command == "list":
+            print(paper.run_paper_list(cfg, project=args.project, status=args.status))
+        elif args.paper_command == "mark":
+            print(paper.run_paper_mark(cfg, args.id, args.status))
+        else:
+            print(
+                paper.run_paper_add(
+                    cfg,
+                    url=args.url,
+                    title=args.title,
+                    project=args.project,
+                    idea=args.idea,
+                    why=args.why,
+                    harness=args.harness,
+                    model=args.model,
+                    unattended=args.unattended,
+                    dry_run=args.dry_run,
+                )
+            )
         return 0
     if args.command == "dash":
         from docket.commands.dash import run_dash
