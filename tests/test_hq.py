@@ -174,6 +174,7 @@ def test_page(cli, world) -> None:
         "Focus",
         "Today",
         "Timeline",
+        "Something to do",
         "Alpha",
         "Running",
         "Beta",

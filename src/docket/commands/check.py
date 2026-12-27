@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from docket import frontmatter as fm
-from docket import gitinfo
+from docket import gitinfo, todo
 from docket.blocking import GATE, Blocking, idle_repos, repo_blocking, resolve_repos
 from docket.commands.dash import DEADLINES_FILE, deadline_faults
 from docket.config import Config
@@ -138,10 +138,20 @@ def uncommitted_work_warnings(cfg: Config) -> list[str]:
     return lines
 
 
+def todo_warnings(cfg: Config) -> list[str]:
+    """A to-do whose due date does not parse. Never a FAIL."""
+    return [
+        f"{item.note}:{item.line} to-do has an invalid due date {item.bad_due!r}"
+        for item in todo.load(cfg, (), today())
+        if item.bad_due is not None
+    ]
+
+
 def run_check(cfg: Config) -> tuple[str, int]:
     problems, count = find_problems(cfg)
     warnings = [w.message for w in find_warnings(cfg)]
     warnings = triage_warnings(cfg) + uncommitted_work_warnings(cfg) + warnings
+    warnings += todo_warnings(cfg)
     idle = idle_repos(cfg, today())
     lines = [f"FAIL  {p.path.name}: {p.message}" for p in problems]
     lines.extend(f"WARN  {w}" for w in warnings)
