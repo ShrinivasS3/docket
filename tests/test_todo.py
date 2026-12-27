@@ -11,7 +11,7 @@ import pytest
 
 from docket import hqpage
 
-from .conftest import TODAY, days_ago, snapshot
+from .conftest import TODAY, Git, days_ago, snapshot
 
 PAD = f"""\
 - [ ] Sort the sample shelf #Music-Prod ~1.5h
@@ -181,6 +181,56 @@ def test_add_refuses_list_filters(cli, world, flags) -> None:
     before = snapshot(*world.roots)
     assert cli("todo", *flags, "add", "x", "--open")[0] == 2
     assert snapshot(*world.roots) == before
+
+
+def test_add_refuses_a_double_dash(cli, world) -> None:
+    before = snapshot(*world.roots)
+    with pytest.raises(SystemExit):
+        cli("todo", "--", "add", "x", "--open")
+    assert snapshot(*world.roots) == before
+
+
+@pytest.mark.parametrize("configured", ["Todo.md", "pads/pad.md"])
+def test_to_dos_are_not_evidence_of_work(cli, world, configured: str) -> None:
+    pads = world.personal / "pads"
+    (world.personal / "areas.yaml").write_text(
+        '- {name: Blog, kind: hobby, hub: personal, notes: ["#post"]}\n'
+        f"- {{name: Pads, kind: work, hub: personal, folders: [{pads}]}}\n"
+    )
+    (world.personal / "schedule.yaml").write_text(
+        "habits:\n"
+        "- {area: Blog, every: week, day: sunday, done_when: note}\n"
+        '- {area: Blog, every: month, day: sunday, done_when: {note: "#post"}}\n'
+    )
+    world.pad.unlink()
+    if configured != "Todo.md":
+        _set_pad(world, configured)
+    pad = world.personal / configured
+    pads.mkdir()
+    pad.write_text(f"---\ndate: {TODAY}\n---\n- [ ] Write it #post\n")
+    other = pads / "later.md"
+    other.write_text(f"---\nkind: todo\ndate: {TODAY}\n---\n- [ ] Edit it #post\n")
+    git = Git(world.personal, world.root)
+    git("init", "-q")
+    git("add", configured, "pads/later.md")
+    git("commit", "-q", "-m", "to-dos", date=TODAY)
+
+    def seen() -> tuple[dict, list[bool]]:
+        code, out, err = cli("hq", "--json")
+        assert code == 0, err
+        report = json.loads(out)
+        areas = {a["name"]: a for a in report["areas"]}
+        return areas, [h["done"] for h in report["week"]["habits"]]
+
+    areas, done = seen()
+    assert [(a["events"], a["status"]) for a in areas.values()] == [(0, "cold")] * 2
+    assert done == [False, False]
+    assert areas["Blog"]["left_off"] == {}
+
+    # the same tag in an ordinary note does count
+    (world.personal / "post.md").write_text(f"---\ndate: {TODAY}\n---\n#post\n")
+    areas, done = seen()
+    assert areas["Blog"]["events"] > 0 and done == [True, True]
 
 
 def test_dry_run(cli, world) -> None:

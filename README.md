@@ -105,7 +105,8 @@ and of personal notes with `kind: todo`:
 
 `#Tag` names an area (spaces become hyphens), `due:` or `📅` sets a date and
 `~15m` or `~1h` the effort. A line without a date is open-ended, and `- [x]` is
-done. Notes under `Private/` or `Journal/` are never read.
+done. Notes under `Private/` or `Journal/` are never read. A to-do is planned work,
+so neither file counts as activity of an area or as evidence of a habit.
 
 The list is read-only: overdue first, then by date, then undated with the
 shortest effort first. `--max` leaves out unknown efforts and `--due` leaves out

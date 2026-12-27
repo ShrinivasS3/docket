@@ -15,11 +15,10 @@ from pathlib import Path
 
 from docket import frontmatter as fm
 from docket.config import Config, DocketError, Refused
-from docket.hq import NOTE_SKIP_DIRS
+from docket.hq import NOTE_SKIP_DIRS, TODO_KIND
 from docket.hqweek import _DUE, _FENCE, _OPEN
 from docket.notes import hidden, ignore_patterns, iter_markdown, to_date
 
-TODO_KIND = "todo"
 GENERAL = "General"
 PRIVATE_DIRS = frozenset({"private", "journal"})
 

@@ -54,6 +54,7 @@ STALLED_DAYS = 60
 BULK_FILES = 20
 NOTE_SKIP_DIRS = ("Templates", "Attachments")
 PLAN_FILE = "IMPLEMENTATION_PLAN.md"
+TODO_KIND = "todo"  # a note of to-dos: planned work, so never evidence of work
 
 _UNCHECKED = re.compile(r"^\s*[-*] \[ \]\s+(.+)$", re.M)
 _TAG = re.compile(r"(?<![\w/&#])#([A-Za-z][\w/-]*)")
@@ -262,6 +263,17 @@ class Sources:
         return self._commits[repo]
 
     @cached_property
+    def todo_files(self) -> set[str]:
+        """The to-do file and the `kind: todo` notes, by relative path."""
+        pad = self.cfg.personal / self.cfg.hq.todo
+        found = {_nfc(Path(self.cfg.hq.todo).as_posix())}
+        for note in self.notes:
+            # samefile: the configured name may differ from the file's in case
+            if note.kind == TODO_KIND or (pad.is_file() and note.path.samefile(pad)):
+                found.add(note.rel)
+        return found
+
+    @cached_property
     def history(self) -> dict[str, set[dt.date]]:
         return vault_history(self.cfg.personal)
 
@@ -319,8 +331,13 @@ def matching_notes(area: Area, sources: Sources) -> list[Note]:
     return [
         note
         for note in sources.notes
-        if ignored(note.path, root, globs)
-        or any(t == tag or t.startswith(f"{tag}/") for tag in tags for t in note.tags)
+        if note.rel not in sources.todo_files
+        and (
+            ignored(note.path, root, globs)
+            or any(
+                t == tag or t.startswith(f"{tag}/") for tag in tags for t in note.tags
+            )
+        )
     ]
 
 
@@ -353,7 +370,7 @@ def _folder_events(
             loose += [
                 (f"note:{rel}:{day}", day)
                 for rel, days in sources.history.items()
-                if rel.startswith(prefix)
+                if rel.startswith(prefix) and rel not in sources.todo_files
                 for day in days
             ]
         else:
