@@ -7,6 +7,7 @@ from collections import defaultdict
 from docket import frontmatter as fm
 from docket import gitinfo
 from docket.blocking import GATE, Blocking, idle_repos, repo_blocking, resolve_repos
+from docket.commands.dash import DEADLINES_FILE, deadline_faults
 from docket.config import Config
 from docket.notes import (
     Problem,
@@ -57,6 +58,9 @@ def find_problems(cfg: Config) -> tuple[list[Problem], int]:
             problems.append(
                 Problem(paths[0], f"docket_id {docket_id} collides: {names}")
             )
+    problems.extend(
+        Problem(vault / DEADLINES_FILE, fault) for fault in deadline_faults(cfg)
+    )
     return problems, len(records)
 
 

@@ -17,23 +17,68 @@ FOCUS = "focus"
 SCRATCH = "scratch"
 IDLE_AFTER_DAYS = 2
 DEADLINES_FILE = "deadlines.yaml"
+DEADLINE_TYPES = ("deadline", "assignment", "exam", "meeting", "other")
+
+
+class _DeadlineLoader(yaml.SafeLoader):
+    """Leaves an impossible date (2026-02-30) as text, so check can name it."""
+
+
+def _timestamp(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> object:
+    try:
+        return loader.construct_yaml_timestamp(node)
+    except ValueError:
+        return node.value
+
+
+_DeadlineLoader.add_constructor("tag:yaml.org,2002:timestamp", _timestamp)
+
+
+def deadline_entries(text: str, where: object) -> list[dict]:
+    try:
+        data = yaml.load(text, Loader=_DeadlineLoader)
+    except yaml.YAMLError as exc:
+        raise DocketError(f"{where} is not valid YAML: {exc}") from exc
+    if isinstance(data, dict):
+        data = data.get("deadlines", [])
+    if data is None:
+        return []
+    if not isinstance(data, list):
+        raise DocketError(f"{where}: expected a list of deadlines")
+    return [entry for entry in data if isinstance(entry, dict)]
 
 
 def load_deadlines(cfg: Config) -> list[dict]:
     path = cfg.context / DEADLINES_FILE
     if not path.is_file():
         return []
+    return deadline_entries(path.read_text(encoding="utf-8"), path)
+
+
+def deadline_label(entry: dict) -> str:
+    return str(entry.get("venue") or entry.get("name") or "?")
+
+
+def deadline_faults(cfg: Config) -> list[str]:
+    """What check fails on: an unreadable file, a bad date, an unknown type."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as exc:
-        raise DocketError(f"{path} is not valid YAML: {exc}") from exc
-    if isinstance(data, dict):
-        data = data.get("deadlines", [])
-    if data is None:
-        return []
-    if not isinstance(data, list):
-        raise DocketError(f"{path}: expected a list of deadlines")
-    return [entry for entry in data if isinstance(entry, dict)]
+        entries = load_deadlines(cfg)
+    except DocketError as exc:
+        return [" ".join(str(exc).split())]
+    faults = []
+    for entry in entries:
+        label = deadline_label(entry)
+        for key in ("date", "start"):
+            value = entry.get(key)
+            if value not in (None, "") and to_date(value) is None:
+                faults.append(f"{label!r} has a bad {key}: {value!r}")
+        kind = entry.get("type")
+        if kind not in (None, "") and kind not in DEADLINE_TYPES:
+            faults.append(
+                f"{label!r} has unknown type {kind!r} "
+                f"(expected one of: {', '.join(DEADLINE_TYPES)})"
+            )
+    return faults
 
 
 DEADLINE_STATUSES = ("pending", "done", "slipped", "cancelled")
