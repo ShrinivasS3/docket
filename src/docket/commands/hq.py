@@ -6,12 +6,13 @@ stdin."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from pathlib import Path
 
 import yaml
 
-from docket import hq, hqpage, hqsum, hqweek, timeline
+from docket import hq, hqpage, hqsum, hqweek, timeline, todo
 from docket.commands import focus
 from docket.config import Config, DocketError, Refused
 from docket.notes import today
@@ -94,6 +95,7 @@ def run_hq(
     held = focus.current(cfg, now)
     focused = hq.focus_view(sources, listed, built, held)
     dates = timeline.build(cfg, sources.records, held, now)
+    todos = todo.load(cfg, [a.name for a in listed], now)
     if as_json:
         report = {
             "generated": now.isoformat(),
@@ -101,6 +103,7 @@ def run_hq(
             **dated,
             "areas": built,
             "timeline": dates,
+            "todos": [t.as_json() for t in todos],
         }
         return json.dumps(report, indent=2)
     target = _outside_vaults(cfg, cfg.hq.output or _hub_dir(cfg) / "HQ.html")
@@ -115,6 +118,8 @@ def run_hq(
             hq.project_cards(sources, listed, built),
             hq.hermes_card(sources),
             now,
+            [t.as_json() for t in todos],
+            dt.datetime.now().hour,
         )
         changed = hqpage.write_page(target, page)
         head = f"{'wrote' if changed else 'unchanged'}  {target}"

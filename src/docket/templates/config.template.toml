@@ -73,6 +73,7 @@ jepa = "joint-embedding predictive architecture"
 # areas    = "<PERSONAL>/areas.yaml"
 # schedule = "<PERSONAL>/schedule.yaml"
 # output   = "<PROJECTS>/../hub/HQ.html"
+# todo     = "Todo.md"                 # relative to the personal vault
 # lab_model   = "<OPENROUTER-MODEL>"   # over [models] cloud, lab areas only
 # local_model = "gemma4:12b-mlx"       # over [models] local
 # A commit whose changed files all match is not work: hq, state and the summary

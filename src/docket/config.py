@@ -61,6 +61,7 @@ class HqConfig:
     lab_model: str = ""
     local_model: str = ""
     ignore_paths: tuple[str, ...] = HOUSEKEEPING
+    todo: str = "Todo.md"  # relative to the personal vault
 
 
 @dataclass(frozen=True)
@@ -256,6 +257,10 @@ def _hq_config(raw: dict) -> HqConfig:
         if not isinstance(value, str):
             raise DocketError(f"config [hq] {key} must be a model name")
         values[key] = value.strip()
+    todo = raw.get("todo", HqConfig.todo)
+    if not isinstance(todo, str) or not todo.strip():
+        raise DocketError("config [hq] todo must be a path")
+    values["todo"] = todo.strip()
     paths = raw.get("ignore_paths", list(HOUSEKEEPING))
     if not isinstance(paths, list) or not all(
         isinstance(g, str) and g.strip() for g in paths

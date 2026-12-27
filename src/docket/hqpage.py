@@ -16,6 +16,8 @@ _URL = re.compile(r"(?i)\bhttps?://\S+")
 BACK_DAYS = 7  # the timeline runs from one week back
 AHEAD_DAYS = 56  # to eight weeks ahead
 SHOWN = 5  # list items before the rest folds away
+QUICK_MIN = 30  # an effort this short is listed first
+SPARE_SHOWN = 12  # undated to-dos shown before the rest folds away
 
 CSS = """
 :root{--cream:#F2EFE4;--ink:#2E251E;--accent:#FF8521;--line:#2e251e26}
@@ -31,7 +33,7 @@ ul{margin:0;padding-left:18px}
 p{margin:6px 0 0}
 summary{cursor:pointer}
 .muted{opacity:.65}
-.late{color:var(--accent);font-weight:600}
+.late,.due{color:var(--accent);font-weight:600}
 .bento{display:grid;gap:14px;grid-template-columns:repeat(12,minmax(0,1fr));
 margin-top:12px}
 .card{grid-column:span 4;border:1px solid var(--line);border-radius:14px;
@@ -130,7 +132,58 @@ def _focus(focus: dict) -> str:
     return "".join(parts)
 
 
-def _today(dated: dict, now: dt.date) -> str:
+def _todo_link(item: dict) -> str:
+    return " " + _obsidian(item["path"], item["note"])
+
+
+def _due_todos(todos: list[dict], now: dt.date) -> list[str]:
+    """Due today or overdue; `todos` come overdue first."""
+    return [
+        f'<span class="due">{esc(t["text"])} · due {t["due"]}'
+        f"{' · overdue' if t['overdue'] else ''}</span>"
+        + _muted(t["area"])
+        + _todo_link(t)
+        for t in todos
+        if t["due"] and t["due"] <= now.isoformat()
+    ]
+
+
+def _effort(minutes: int | None) -> str:
+    return "" if minutes is None else _muted(f"{minutes} min")
+
+
+def _spare(todos: list[dict], now: dt.date, hour: int) -> str:
+    """Undated to-dos by area, quick ones first. The pick follows the hour, so
+    each hourly render names another without any script."""
+    undated = [t for t in todos if not t["due"]]
+    if not undated:
+        return "<p class=muted>Nothing.</p>"
+    pick = undated[(now.toordinal() * 24 + hour) % len(undated)]
+    body = (
+        f'<p class="try"><b>Try this:</b> {esc(pick["text"])}{_muted(pick["area"])}</p>'
+    )
+    undated.sort(
+        key=lambda t: (
+            t["area"] == "General",
+            t["area"].casefold(),
+            t["effort_min"] is None or t["effort_min"] > QUICK_MIN,
+        )
+    )
+
+    def grouped(items: list[dict]) -> str:
+        found: dict[str, str] = {}
+        for t in items:
+            line = f"<li>{esc(t['text'])}{_effort(t['effort_min'])}{_todo_link(t)}</li>"
+            found[t["area"]] = found.get(t["area"], "") + line
+        return "".join(f"<h3>{esc(a)}</h3><ul>{v}</ul>" for a, v in found.items())
+
+    body += grouped(undated[:SPARE_SHOWN])
+    if rest := undated[SPARE_SHOWN:]:
+        body += f"<details><summary>{len(rest)} more</summary>{grouped(rest)}</details>"
+    return body
+
+
+def _today(dated: dict, todos: list[dict], now: dt.date) -> str:
     week, waiting = dated["week"], dated["waiting"]
     habits = []
     for h in week["habits"]:
@@ -159,6 +212,7 @@ def _today(dated: dict, now: dt.date) -> str:
         if d["kind"] != "deadline"  # deadlines are on the timeline
     ]
     parts = "<p>Exam week: hobby habits are paused.</p>" if week["exam_week"] else ""
+    parts += _list("To-do due", _due_todos(todos, now))
     parts += _list("Habits due", habits) + _list("PI actions", actions)
     parts += _list("Questions for me", questions) + _list("Open handoffs", handoffs)
     parts += _list("Term and exams", terms)
@@ -213,7 +267,8 @@ def _shape(item: dict, window: _Window) -> str:
     if start:
         kind, tip = "after", "committed after due date"
     else:
-        kind, tip = f"span{over}", esc(f"{item['title']}: due {due}, no start")
+        note = "" if item.get("kind") == "todo" else ", no start"
+        kind, tip = f"span{over}", esc(f"{item['title']}: due {due}{note}")
     return (
         f'<svg x="{window.at(due)}%" y="10" overflow="visible">'
         f'<path class="diamond {kind}" d="M0 -6L6 0L0 6L-6 0Z">'
@@ -268,7 +323,21 @@ def _groups(timeline: list[dict], focus: dict) -> list[tuple[str, list[dict]]]:
     return [found[key] for key in sorted(found, key=order)]
 
 
-def _timeline(timeline: list[dict], focus: dict, now: dt.date) -> str:
+def _todo_item(item: dict) -> dict:
+    """A dated to-do in the shape of a timeline item without a start."""
+    return {
+        "id": None,
+        "title": item["text"],
+        "kind": "todo",
+        "start": None,
+        "due": item["due"],
+        "overdue": item["overdue"],
+    }
+
+
+def _timeline(
+    timeline: list[dict], focus: dict, todos: list[dict], now: dt.date
+) -> str:
     window = _Window(now)
     body, later, undated = "", [], []
     for name, items in _groups(timeline, focus):
@@ -283,6 +352,20 @@ def _timeline(timeline: list[dict], focus: dict, now: dt.date) -> str:
         body += _row(esc(name), "", window, "group")
         body += _folded(f"{len(older)} older overdue", older)
         body += "".join(_row(esc(i["title"]), _shape(i, window), window) for i in drawn)
+    placed = {}
+    for item in (_todo_item(t) for t in todos if t["due"]):
+        placed.setdefault(window.place(item), []).append(item)
+    later += placed.get("later", [])
+    older, drawn = placed.get("older", []), placed.get("drawn", [])
+    if older or drawn:
+        rows = _folded(f"{len(older)} older overdue", older)
+        rows += "".join(_row(esc(i["title"]), _shape(i, window), window) for i in drawn)
+        if len(older) + len(drawn) > SHOWN:
+            count = len(older) + len(drawn)
+            body += f'<details class="todos"><summary>To-do ({count})</summary>'
+            body += f"{rows}</details>"
+        else:
+            body += _row("To-do", "", window, "group") + rows
     body = _axis(window) + body if body else "<p class=muted>Nothing dated.</p>"
     body += _folded(f"{len(later)} due after {window.end}", later, "rest")
     body += _folded(f"{len(undated)} with no date", undated, "rest")
@@ -376,11 +459,14 @@ def render(
     projects: dict[str, dict],
     hermes: dict,
     now: dt.date,
+    todos: list[dict],
+    hour: int,
 ) -> str:
     cards = "".join(
         _card(a, projects[a["name"]]) for a in areas if a["name"] in projects
     )
     rest = _inactive([a for a in areas if a["name"] not in projects])
+    chart = _timeline(timeline, focus, todos, now)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -391,8 +477,9 @@ def render(
 <div class=muted>Generated {now.isoformat()} by <code>docket hq</code>. Read-only.</div>
 <main class="bento">
 <section class="card focus"><h2>Focus</h2>{_focus(focus)}</section>
-<section class="card"><h2>Today</h2>{_today(dated, now)}</section>
-<section class="card wide"><h2>Timeline</h2>{_timeline(timeline, focus, now)}</section>
+<section class="card"><h2>Today</h2>{_today(dated, todos, now)}</section>
+<section class="card wide"><h2>Timeline</h2>{chart}</section>
+<section class="card"><h2>Something to do</h2>{_spare(todos, now, hour)}</section>
 {cards}<section class="card"><h2>Hermes</h2>{_hermes(hermes)}</section>
 {rest}</main></body></html>
 """

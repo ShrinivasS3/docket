@@ -91,6 +91,32 @@ CSS and inline SVG, with no script.
 
 A week is Monday to Sunday.
 
+## docket todo
+
+    docket todo [--area <name>] [--max <minutes>] [--due] [--json]
+    docket todo add "<text>" (--due YYYY-MM-DD | --open) [--tag <Area>]...
+                    [--effort 15m|1h] [--dry-run]
+
+To-dos are the checkbox lines of `Todo.md` in the personal vault (`[hq] todo`)
+and of personal notes with `kind: todo`:
+
+    - [ ] Sort the sample shelf #Music-Prod ~1.5h
+    - [ ] Book the room ~15m due:2027-01-20
+
+`#Tag` names an area (spaces become hyphens), `due:` or `📅` sets a date and
+`~15m` or `~1h` the effort. A line without a date is open-ended, and `- [x]` is
+done. Notes under `Private/` or `Journal/` are never read.
+
+The list is read-only: overdue first, then by date, then undated with the
+shortest effort first. `--max` leaves out unknown efforts and `--due` leaves out
+undated items. `docket check` warns on an invalid due date.
+
+`todo add` is the only command that writes a to-do. It appends one line to the
+to-do file, creating it if missing, and changes nothing else.
+
+`docket hq` shows due items under Today, dated ones on the timeline and undated
+ones in "Something to do". `--json` holds them as `todos`.
+
 `--json` also holds `timeline`, one item per dated piece of open work: pending
 `deadlines.yaml` entries, open or overdue gates with a `gate_date`, and focus
 roles with an `--until`. Each has `id`, `title`, `kind` (`deadline`, `gate`,

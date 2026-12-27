@@ -383,6 +383,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="write an areas draft under <projects>/../hub for you to edit",
     )
     p.add_argument("--dry-run", action="store_true")
+
+    p = sub.add_parser("todo", help="open to-dos; `todo add` appends one")
+    p.add_argument("--area", help="only this area")
+    p.add_argument("--max", type=int, metavar="MINUTES", help="effort at most this")
+    p.add_argument("--due", dest="due_only", action="store_true", help="dated only")
+    p.add_argument("--json", action="store_true", help="print results as JSON")
+    todo_sub = p.add_subparsers(dest="todo_command")
+    q = todo_sub.add_parser("add", help="append one line to the to-do file")
+    q.add_argument("text")
+    q.add_argument("--due", metavar="YYYY-MM-DD")
+    q.add_argument("--open", action="store_true", help="no due date")
+    q.add_argument("--tag", action="append", default=[], metavar="AREA")
+    q.add_argument("--effort", help="15m, 1h, 1.5h")
+    q.add_argument("--dry-run", action="store_true")
     return parser
 
 
@@ -407,6 +421,37 @@ def dispatch(args: argparse.Namespace) -> int:
         print(text, file=sys.stderr if code else sys.stdout)
         return code
     cfg = load_config(args.config)
+    if args.command == "todo":
+        from docket.commands import todo
+
+        filters = (args.area, args.max, args.due_only or None, args.json or None)
+        if args.todo_command != "add":
+            print(
+                todo.run_todo_list(
+                    cfg,
+                    area=args.area,
+                    max_minutes=args.max,
+                    due_only=args.due_only,
+                    as_json=args.json,
+                )
+            )
+            return 0
+        # a harness that allows `docket todo*` and asks for `docket todo add *`
+        # must not be passed by `docket todo --json add`
+        if any(value is not None for value in filters):
+            raise DocketError("`docket todo add` takes no list filters before `add`")
+        print(
+            todo.run_todo_add(
+                cfg,
+                args.text,
+                due=args.due,
+                open_ended=args.open,
+                tags=args.tag,
+                effort=args.effort,
+                dry_run=args.dry_run,
+            )
+        )
+        return 0
     if args.command == "capture":
         from docket.commands.capture import run_capture
 
